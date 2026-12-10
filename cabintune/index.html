@@ -57,7 +57,7 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
 </head>
 <body>
 <h1>Cabin <span>Tune</span></h1>
-<div class="sub">v2.4 · plays tones through the car, listens with the iPhone mic</div>
+<div class="sub">v2.5 · plays tones through the car, listens with the iPhone mic</div>
 
 <div class="card">
   <h2>Fast test</h2>
@@ -79,7 +79,8 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
 
   <label>Car EQ layout</label>
   <select id="layout">
-    <option value="jeep13">13-band (Jeep)</option>
+    <option value="jeep12">12-band (Jeep screen)</option>
+    <option value="jeep13">13-band</option>
     <option value="b5">5-band</option>
     <option value="b3">3-band (Bass / Mid / Treble)</option>
     <option value="custom">Custom…</option>
@@ -136,7 +137,7 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
 
 <script>
 const $=id=>document.getElementById(id);
-const PRESETS={jeep13:[60,100,160,250,400,630,1000,1600,2500,4000,6300,10000,15000],b5:[60,250,1000,4000,12000],b3:[100,1000,10000]};
+const PRESETS={jeep12:[60,80,100,120,500,1000,1500,2000,7500,10000,12000,15000],jeep13:[60,100,160,250,400,630,1000,1600,2500,4000,6300,10000,15000],b5:[60,250,1000,4000,12000],b3:[100,1000,10000]};
 const MODES={
   allround:{name:'All-round',pts:[[20,3],[100,3],[400,0],[6000,0],[10000,1.5],[20000,1.5]],cap:4},
   hifi:{name:'Hi-Fi',pts:[[20,0],[20000,0]],cap:3},
@@ -152,10 +153,10 @@ const JEEP={name:'Jeep',maxBoost:4,bassMax:2,note:'JBL Club speakers on the scre
 let DB=(()=>{
   let d=null;try{d=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
   if(!d||!d.cars||!Object.keys(d.cars).length){
-    d={active:'jeep',cars:{jeep:newCar('Jeep','jeep13',9,JEEP),merc:newCar('Mercedes A220','b3',6)}};
+    d={active:'jeep',cars:{jeep:newCar('Jeep','jeep12',3,JEEP),merc:newCar('Mercedes A220','b3',6)}};
     try{const o=JSON.parse(localStorage.getItem('cabintune')||'null');if(o)Object.assign(d.cars.jeep,{layout:o.layout||'jeep13',custom:o.custom||'',mode:o.mode||'allround',range:o.range||9,step:o.step||1,current:o.current||{}})}catch(e){}
   }
-  if(d.cars.jeep&&!d.cars.jeep.speakersV)Object.assign(d.cars.jeep,JEEP,{speakersV:1});
+  if(d.cars.jeep&&(d.cars.jeep.speakersV||0)<2)Object.assign(d.cars.jeep,JEEP,{speakersV:2,layout:'jeep12',range:3,step:1,current:{},last:null,prev:null});
   for(const c of Object.values(d.cars)){if(c.maxBoost==null)c.maxBoost=6;if(c.bassMax==null)c.bassMax=6;if(c.note==null)c.note=''}
   if(!d.cars[d.active])d.active=Object.keys(d.cars)[0];
   return d;
@@ -166,9 +167,9 @@ function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}}
 function bands(){
   if(S.layout==='custom'){
     const a=(S.custom||'').split(/[\s,;]+/).map(s=>{s=s.trim().toLowerCase();if(!s)return NaN;const k=s.endsWith('k');return parseFloat(s)*(k?1000:1)}).filter(f=>f>=20&&f<=20000);
-    return a.length?[...new Set(a)].sort((x,y)=>x-y):PRESETS.jeep13;
+    return a.length?[...new Set(a)].sort((x,y)=>x-y):PRESETS.jeep12;
   }
-  return PRESETS[S.layout]||PRESETS.jeep13;
+  return PRESETS[S.layout]||PRESETS.jeep12;
 }
 function target(f){
   const p=MODES[S.mode].pts,lf=Math.log10(f);
@@ -184,7 +185,7 @@ const roundStep=v=>{const r=Math.round(v/S.step)*S.step;return Object.is(r,-0)?0
 const p2db=p=>10*Math.log10(p+1e-24),db2p=d=>Math.pow(10,d/10);
 
 /* ---------- audio ---------- */
-let ctx,stream,src,an,sink,sp,buf,win,osc,gain,wake,peak=0,clipped=false,lat=300,micWarn=false,capturing=false,chunks=[],sched=[],recBlob=null,recInfo='',ring=null,ringPos=0;
+let ctx,stream,src,an,sink,sp,buf,win,osc,gain,wake,peak=0,clipped=false,lat=300,micWarn=false,capturing=false,chunks=[],sched=[],recBlob=null,recInfo='',ring=null,ringPos=0,spLast=-1e9;
 const settle=f=>Math.max(f<200?1000:800,lat+750);
 /* iPhone only lets audio/speech start inside a tap — call this first thing in every button */
 function unlock(){
@@ -212,7 +213,7 @@ async function openMic(id){
   /* raw mic recorder (for the fast test + the saved recording) */
   sp=ctx.createScriptProcessor(4096,1,1);
   ring=new Float32Array(ctx.sampleRate*2);ringPos=0;
-  sp.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0);if(capturing)chunks.push(new Float32Array(d));
+  sp.onaudioprocess=e=>{spLast=performance.now();const d=e.inputBuffer.getChannelData(0);if(capturing)chunks.push(new Float32Array(d));
     for(let i=0;i<d.length;i++){ring[ringPos]=d[i];ringPos=(ringPos+1)%ring.length}};
   src.connect(sp);sp.connect(sink);
   buf=new Float32Array(an.fftSize);win=null;
@@ -427,6 +428,7 @@ async function fastTest(out){
   try{
     await ensureCtx();
     await selfTest(out);
+    if(!recOK())throw new Error('__fallback');
     const fr=bands(),fs=ctx.sampleRate,list=[{band:1000,f:1000}];
     fr.forEach(b=>bandFreqs(b).forEach(f=>list.push({band:b,f})));
     chunks=[];capturing=true;
@@ -474,7 +476,8 @@ async function fastTest(out){
     ].join('\n');
     $('saveRec').style.display='block';
     return true;
-  }catch(e){out(e.message==='Stopped'?'Stopped — nothing was changed.':'⚠ '+e.message,'warn');runAll.err=e.message;return false}
+  }catch(e){if(e.message==='__fallback'){out('Using the step-by-step method…');runAll.err='__fallback';return false}
+    out(e.message==='Stopped'?'Stopped — nothing was changed.':'⚠ '+e.message,'warn');runAll.err=e.message;return false}
   finally{capturing=false;stopSched();toneOff();level=0.5;abortFlag=false;lock(false);keepAwake(false)}
 }
 function qstat(t,cls){$('quickStat').className='stat'+(cls?' '+cls:'');$('quickStat').textContent=t}
@@ -483,7 +486,8 @@ $('quickBtn').onclick=async()=>{
   if(running==='quick'){stopRun();return}
   if(busy)return;
   $('saveRec').style.display='none';qstat('Starting…');
-  const ok=await fastTest(qstat);
+  let ok=await fastTest(qstat);
+  if(!ok&&runAll.err==='__fallback')ok=await runAll('Test',{run:'quick',reads:3,level:FAST_LEVEL,onStat:(t,c)=>qstat(t,c)});
   if(!ok){say(runAll.err==='Stopped'?'Stopped.':'Test failed. Check the screen.');return}
   const low=bands().filter(f=>S.last.snr[f]<10).length;
   qstat(`✓ Done. Settings are in section 2.`+(low?` ${low} band${low>1?'s were':' was'} too quiet over the background noise — treat as rough.`:'')+(micWarn?` ⚠ It used "${micLabel()}", not the iPhone mic.`:''),micWarn?'warn':'ok');
@@ -517,15 +521,24 @@ function draw(){
 }
 
 /* ---------- live per-band ---------- */
-let liveF=null,liveRef=null,liveOn=false,liveTimer=null,ema=null,liveT0=0,liveChecked=false;
+let liveF=null,liveRef=null,liveOn=false,liveTimer=null,ema=null,liveT0=0,liveChecked=false,liveNoise=-200,switching=false;
 /* newest n mic samples from the recorder's ring buffer */
+const recOK=()=>ring&&performance.now()-spLast<600;
+function micTail(n){if(recOK())return ringTail(n);an.getFloatTimeDomainData(buf);return buf.slice(buf.length-Math.min(n,buf.length))}
 function ringTail(n){const L=ring.length;n=Math.min(n,L);const x=new Float32Array(n);for(let i=0;i<n;i++)x[i]=ring[(ringPos-n+i+L)%L];return x}
-function liveDb(f,sec){const x=ringTail(Math.floor(sec*ctx.sampleRate));let pk=0;for(let i=0;i<x.length;i++){const v=Math.abs(x[i]);if(v>pk)pk=v}peak=pk;return segDb(x,0,x.length,f,ctx.sampleRate)}
+function liveDb(f,sec){const x=micTail(Math.floor(sec*ctx.sampleRate));let pk=0;for(let i=0;i<x.length;i++){const v=Math.abs(x[i]);if(v>pk)pk=v}peak=pk;return segDb(x,0,x.length,f,ctx.sampleRate)}
 function liveMsg(t){$('liveStat').textContent=t}
 function chips(){
   const fr=bands();if(!fr.includes(liveF))liveF=fr[0];
   $('chips').innerHTML=fr.map(f=>`<button data-f="${f}" class="${f===liveF?'on':''}">${fmtF(f)}</button>`).join('');
-  $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>{liveF=+b.dataset.f;chips();if(liveOn&&liveTimer){ema=null;liveT0=Date.now();toneOn(liveF);liveMsg(`Playing ${fmtF(liveF)} Hz — change that band on the car until it says Good.`)}});
+  $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>{liveF=+b.dataset.f;chips();if(liveOn&&liveTimer)playLiveBand().catch(()=>{})});
+}
+/* silence → read the background at this band → play it */
+async function playLiveBand(){
+  switching=true;toneOff();$('liveN').textContent='…';$('liveN').style.color='var(--dim)';$('liveW').textContent='Listening to the background…';
+  await sleep(lat+350);liveNoise=liveDb(liveF,0.4);
+  toneOn(liveF);ema=null;liveT0=Date.now();switching=false;
+  liveMsg(`Playing ${fmtF(liveF)} Hz — change that band on the car until it says Good.`);
 }
 async function startLive(){
   if(busy){liveMsg('Another test is still running — tap its Stop first.');return}
@@ -535,19 +548,31 @@ async function startLive(){
   try{
     await ensureCtx();
     if(!liveChecked){await selfTest(liveMsg);liveChecked=true}
-    if(liveRef==null){liveMsg('Measuring the 1 kHz reference…');toneOn(1000);await sleep(lat+700);liveRef=liveDb(1000,0.4);toneOff();await sleep(lat+300)}
+    if(liveRef==null){
+      liveMsg('Measuring the 1 kHz reference…');await sleep(200);const nz=liveDb(1000,0.4);
+      toneOn(1000);await sleep(lat+700);const r=liveDb(1000,0.4);toneOff();
+      if(r-nz<10)throw new Error("Can't hear the 1 kHz reference clearly — turn the car volume up a bit and tap Start again.");
+      liveRef=r;
+    }
   }catch(e){liveMsg(e.message==='Stopped'?'Stopped.':'⚠ '+e.message);liveOn=false;toneOff();level=0.5;$('liveBtn').textContent='Start';lock(false);keepAwake(false);return}
-  liveMsg(`Playing ${fmtF(liveF)} Hz — change that band on the car until it says Good.`);
-  toneOn(liveF);ema=null;liveT0=Date.now();
+  try{await playLiveBand()}catch(e){return}
   liveTimer=setInterval(()=>{
-    if(Date.now()-liveT0<lat+450)return;
+    if(switching||Date.now()-liveT0<lat+450)return;
     const db=liveDb(liveF,0.3);ema=ema==null?db:ema*0.6+db*0.4;
     const n=$('liveN'),w=$('liveW'),bar=$('liveBar');
     if(peak>0.97)liveMsg('⚠ Mic overloaded — turn the car volume down a little.');
     if(liveF===1000){n.textContent='REF';n.style.color='var(--dim)';w.textContent='1 kHz is the reference — leave it';return}
-    const d=target(liveF)-(ema-liveRef),r=roundStep(d),good=Math.abs(d)<=S.step/2+0.25;
+    if(ema-liveNoise<6){n.textContent='?';n.style.color='var(--warn)';w.textContent="Can't hear "+fmtF(liveF)+' Hz over the background — turn the volume up a bit';$('liveBar').style.width='0';return}
+    const d=target(liveF)-(ema-liveRef),good=Math.abs(d)<=S.step/2+0.25;
     if(good){n.textContent='✓';n.style.color='var(--ok)';w.textContent=fmtF(liveF)+' Hz · Good'}
-    else{const st=r||Math.sign(d)*S.step;n.textContent=sgn(st);n.style.color=d>0?'var(--ok)':'var(--bad)';w.textContent=(d>0?'Raise ':'Lower ')+fmtF(liveF)+' Hz by '+Math.abs(st)}
+    else{
+      const cap=liveF<=160?Math.min(S.bassMax??99,S.range):Math.min(S.maxBoost??99,S.range);
+      let st=roundStep(d)||Math.sign(d)*S.step;
+      /* never show more than the car's slider can do (±range) or the speaker-safe boost */
+      st=Math.max(-S.range,Math.min(cap,st));const lim=(st===cap&&d>cap)||(st===-S.range&&d<-S.range);
+      n.textContent=sgn(st);n.style.color=d>0?'var(--ok)':'var(--bad)';
+      w.textContent=(st>0?'Raise ':'Lower ')+fmtF(liveF)+' Hz by '+Math.abs(st)+(lim?' — if it\'s already there, leave it (limit)':'')
+    }
     const p=Math.max(-12,Math.min(12,d))/12*50;
     bar.style.left=(p<0?50+p:50)+'%';bar.style.width=Math.abs(p)+'%';bar.style.background=good?'var(--ok)':'var(--acc)';
   },250);
@@ -558,7 +583,7 @@ function stopLive(){
   lock(false);setTimeout(()=>{if(!busy)abortFlag=false},50);
 }
 $('liveBtn').onclick=()=>{unlock();liveOn?stopLive():startLive()};
-$('refBtn').onclick=()=>{unlock();liveRef=null;if(liveOn){stopLive();setTimeout(startLive,120)}else startLive()};
+$('refBtn').onclick=()=>{unlock();liveRef=null;liveChecked=false;if(liveOn){stopLive();setTimeout(startLive,120)}else startLive()};
 
 /* ---------- settings UI ---------- */
 function carUI(){
