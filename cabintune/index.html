@@ -57,7 +57,7 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
 </head>
 <body>
 <h1>Cabin <span>Tune</span></h1>
-<div class="sub">v2.1 · plays tones through the car, listens with the iPhone mic</div>
+<div class="sub">v2.2 · plays tones through the car, listens with the iPhone mic</div>
 
 <div class="card">
   <h2>Quick test</h2>
@@ -97,6 +97,11 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
     <div><label>Step</label><select id="step"><option value="0.5">0.5</option><option value="1">1</option><option value="2">2</option></select></div>
     <div><label>Positions</label><select id="positions"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></div>
   </div>
+  <div class="row">
+    <div><label>Max boost (any band)</label><input id="maxBoost" type="number" inputmode="decimal" min="0" max="12"></div>
+    <div><label>Max bass boost (≤160 Hz)</label><input id="bassMax" type="number" inputmode="decimal" min="0" max="12"></div>
+  </div>
+  <div id="carNote" class="tip" style="display:none"></div>
   <div class="tip">Parked tuning: phone volume max, car volume loud, phone at head height with the bottom mic facing forward. More positions = average of driver, middle and passenger seats.</div>
 </div>
 
@@ -140,13 +145,17 @@ const POS=['driver head','between the front seats','passenger head'];
 const KEY='cabintune2';
 
 /* ---------- storage / car profiles ---------- */
-function newCar(name,layout,range){return{name,layout,custom:'',mode:'allround',range,step:1,positions:1,current:{},last:null,prev:null}}
+function newCar(name,layout,range,extra){return Object.assign({name,layout,custom:'',mode:'allround',range,step:1,positions:1,maxBoost:6,bassMax:6,note:'',current:{},last:null,prev:null},extra||{})}
+/* Jeep: JBL Club coaxials on the new screen's built-in amp (no external amp), doors + roof off */
+const JEEP={name:'Jeep',maxBoost:4,bassMax:2,note:'JBL Club speakers on the screen\'s built-in amp (no external amp), doors and roof off. Bass is capped at +2 and other bands at +4: the built-in amp clips before the speakers do, and with no doors the bass leaks out, so the app won\'t try to make up for that by cranking bass.'};
 let DB=(()=>{
   let d=null;try{d=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
   if(!d||!d.cars||!Object.keys(d.cars).length){
-    d={active:'jeep',cars:{jeep:newCar('Jeep','jeep13',9),merc:newCar('Mercedes A220','b3',6)}};
+    d={active:'jeep',cars:{jeep:newCar('Jeep','jeep13',9,JEEP),merc:newCar('Mercedes A220','b3',6)}};
     try{const o=JSON.parse(localStorage.getItem('cabintune')||'null');if(o)Object.assign(d.cars.jeep,{layout:o.layout||'jeep13',custom:o.custom||'',mode:o.mode||'allround',range:o.range||9,step:o.step||1,current:o.current||{}})}catch(e){}
   }
+  if(d.cars.jeep&&!d.cars.jeep.speakersV)Object.assign(d.cars.jeep,JEEP,{speakersV:1});
+  for(const c of Object.values(d.cars)){if(c.maxBoost==null)c.maxBoost=6;if(c.bassMax==null)c.bassMax=6;if(c.note==null)c.note=''}
   if(!d.cars[d.active])d.active=Object.keys(d.cars)[0];
   return d;
 })();
@@ -341,10 +350,12 @@ async function runAll(label,opt={}){
 function suggest(){
   if(!S.last)return null;
   const fr=bands().filter(f=>S.last.rel[f]!=null);if(!fr.length)return null;
-  const cap=MODES[S.mode].cap,raw={};
-  fr.forEach(f=>{raw[f]=(+(S.current[f]||0))+(target(f)-S.last.rel[f])});
+  const cap=Math.min(MODES[S.mode].cap,S.maxBoost??99),raw={},capped=[];
+  /* bass bands are clamped on their own (so a weak open-air bass doesn't pull every other band down) */
+  fr.forEach(f=>{let v=(+(S.current[f]||0))+(target(f)-S.last.rel[f]);if(f<=160&&v>(S.bassMax??99)){v=S.bassMax;capped.push(f)}raw[f]=v});
   const mx=Math.max(...Object.values(raw)),off=mx>cap?mx-cap:0,out={};
   fr.forEach(f=>{const cur=+(S.current[f]||0);let set=Math.max(-S.range,Math.min(S.range,raw[f]-off));set=roundStep(set);out[f]={cur,set,ch:+(set-cur).toFixed(2)}});
+  suggest.capped=capped;
   return{out,off};
 }
 function render(){
@@ -363,7 +374,8 @@ function render(){
   t.querySelectorAll('input').forEach(i=>i.onchange=()=>{S.current[i.dataset.f]=parseFloat(i.value)||0;save();render()});
   const low=bands().filter(f=>S.last.snr[f]<10).map(fmtF);
   let tip='';
-  if(sg.off>0.4)tip+=`Everything is shifted down ${sg.off.toFixed(1)} dB so no band boosts past +${MODES[S.mode].cap} (no distortion). Turn the volume knob up a notch to make up for it. `;
+  if(sg.off>0.4)tip+=`Everything is shifted down ${sg.off.toFixed(1)} dB so no band boosts past +${Math.min(MODES[S.mode].cap,S.maxBoost??99)} (no distortion). Turn the volume knob up a notch to make up for it. `;
+  if(suggest.capped&&suggest.capped.length)tip+=`Bass (${suggest.capped.map(fmtF).join(', ')} Hz) wanted more but is held at +${S.bassMax} so the speakers don't distort — more bass than that needs an amp. `;
   if(S.last.clipped)tip+='⚠ The mic was overloaded — results may be off. Turn the car volume down a little and measure again. ';
   if(low.length||S.last.refSnr<10)tip+=`⚠ ${low.length?low.join(', ')+' Hz':'1 kHz'} barely heard over the background noise — treat those bands as rough, or re-measure parked.`;
   $('offTip').style.display=tip?'block':'none';$('offTip').textContent=tip;
@@ -468,6 +480,7 @@ function carUI(){
 function refreshUI(){
   $('layout').value=S.layout;$('custom').value=S.custom||'';$('custom').style.display=S.layout==='custom'?'block':'none';
   $('range').value=S.range;$('step').value=String(S.step);$('positions').value=String(S.positions||1);
+  $('maxBoost').value=S.maxBoost;$('bassMax').value=S.bassMax;$('carNote').style.display=S.note?'block':'none';$('carNote').textContent=S.note||'';
   modeUI();liveRef=null;chips();lock(false);render();
 }
 $('car').onchange=()=>{if(busy){carUI();return}stopLive();DB.active=$('car').value;S=DB.cars[DB.active];save();refreshUI()};
@@ -480,6 +493,8 @@ $('custom').onchange=()=>{S.custom=$('custom').value;S.last=S.prev=null;save();c
 $('range').onchange=()=>{S.range=Math.max(1,parseFloat($('range').value)||9);save();render()};
 $('step').onchange=()=>{S.step=parseFloat($('step').value);save();render()};
 $('positions').onchange=()=>{S.positions=parseInt($('positions').value)||1;save()};
+$('maxBoost').onchange=()=>{const v=parseFloat($('maxBoost').value);S.maxBoost=isNaN(v)?6:Math.max(0,v);save();render()};
+$('bassMax').onchange=()=>{const v=parseFloat($('bassMax').value);S.bassMax=isNaN(v)?6:Math.max(0,v);save();render()};
 function modeUI(){$('modes').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.m===S.mode))}
 $('modes').querySelectorAll('button').forEach(b=>b.onclick=()=>{S.mode=b.dataset.m;save();modeUI();render()});
 window.addEventListener('resize',draw);
