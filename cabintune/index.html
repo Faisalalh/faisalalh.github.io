@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cabin Tune">
+<meta name="theme-color" content="#0d0f12">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Cabin Tune</title>
+<style>
+:root{--bg:#0d0f12;--card:#171a1f;--line:#2a2f37;--txt:#e8eaed;--dim:#8b929c;--acc:#ff8a1f;--ok:#3ecf7a;--bad:#ff5a5a;--warn:#ffc94a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 24px)}
+h1{font-size:26px;margin:4px 0 2px;letter-spacing:-.5px}
+h1 span{color:var(--acc)}
+.sub{color:var(--dim);font-size:13px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:0 0 10px}
+label{display:block;font-size:13px;color:var(--dim);margin:10px 0 4px}
+select,input{width:100%;background:#0f1216;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+button{width:100%;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:600;background:#262b33;color:var(--txt);margin-top:10px}
+button.pri{background:var(--acc);color:#1a0f00}
+button:disabled{opacity:.4}
+button.sq{flex:0 0 52px;margin:0;padding:10px 0}
+#quickBtn{font-size:22px;padding:28px 14px;border-radius:18px}
+.seg{display:flex;background:#0f1216;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
+.seg button{margin:0;padding:10px 4px;font-size:14px;background:transparent;color:var(--dim)}
+.seg button.on{background:var(--acc);color:#1a0f00}
+.stat{font-size:13px;color:var(--dim);margin-top:8px;min-height:18px}
+.stat.warn{color:var(--warn)}.stat.ok{color:var(--ok)}
+#quickStat{font-size:17px;text-align:center;margin-top:12px}
+canvas{width:100%;height:220px;display:block;margin-top:12px;background:#0f1216;border-radius:12px}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--dim);margin-top:6px;flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px;border-radius:2px}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}
+th{color:var(--dim);font-weight:500;font-size:12px;text-align:center;padding:6px 2px;border-bottom:1px solid var(--line)}
+td{text-align:center;padding:7px 2px;border-bottom:1px solid var(--line)}
+td input{width:58px;padding:5px;font-size:15px;text-align:center}
+.up{color:var(--ok);font-weight:700}.dn{color:var(--bad);font-weight:700}.eq{color:var(--dim)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{width:auto;margin:0;padding:8px 11px;font-size:14px;border-radius:20px;background:#0f1216;border:1px solid var(--line);color:var(--txt)}
+.chips button.on{background:var(--acc);color:#1a0f00;border-color:var(--acc)}
+.big{text-align:center;margin:16px 0 4px}
+.big .n{font-size:64px;font-weight:800;letter-spacing:-2px;line-height:1}
+.big .w{font-size:18px;font-weight:600;margin-top:6px}
+.meter{height:10px;background:#0f1216;border-radius:6px;position:relative;margin:14px 0 4px;overflow:hidden}
+.meter .mid{position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--dim)}
+.meter .bar{position:absolute;top:0;bottom:0;background:var(--acc);transition:all .15s}
+.tip{font-size:13px;color:var(--dim);background:#0f1216;border-radius:10px;padding:10px;margin-top:10px}
+details summary{font-size:13px;color:var(--dim);margin-top:10px}
+</style>
+</head>
+<body>
+<h1>Cabin <span>Tune</span></h1>
+<div class="sub">v2.1 · plays tones through the car, listens with the iPhone mic</div>
+
+<div class="card">
+  <h2>Quick test</h2>
+  <button id="quickBtn" class="pri">▶ One-tap test</button>
+  <div id="quickStat" class="stat">Mount the phone, tap once, and drive. It runs by itself and tells you when it's done.</div>
+  <div class="tip">Loud is fine. Don't go all the way to max volume: steady test tones at max can clip the amp and damage speakers. Apply the results when you're parked.</div>
+</div>
+
+<div class="card">
+  <h2>1 · Setup</h2>
+  <label>Car</label>
+  <div class="row"><select id="car"></select><button id="addCar" class="sq">＋</button><button id="delCar" class="sq">🗑</button></div>
+
+  <button id="micBtn" class="pri">Start mic</button>
+  <label>Microphone</label>
+  <select id="micSel"><option value="">— tap Start mic —</option></select>
+  <div id="micStat" class="stat"></div>
+
+  <label>Car EQ layout</label>
+  <select id="layout">
+    <option value="jeep13">13-band (Jeep)</option>
+    <option value="b5">5-band</option>
+    <option value="b3">3-band (Bass / Mid / Treble)</option>
+    <option value="custom">Custom…</option>
+  </select>
+  <input id="custom" placeholder="e.g. 60, 250, 1k, 4k, 12k" style="display:none;margin-top:8px">
+
+  <label>Sound mode</label>
+  <div class="seg" id="modes">
+    <button data-m="allround">All-round</button>
+    <button data-m="hifi">Hi-Fi</button>
+    <button data-m="power">Power</button>
+  </div>
+
+  <div class="row">
+    <div><label>EQ range ±</label><input id="range" type="number" inputmode="decimal" min="1" max="20"></div>
+    <div><label>Step</label><select id="step"><option value="0.5">0.5</option><option value="1">1</option><option value="2">2</option></select></div>
+    <div><label>Positions</label><select id="positions"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></div>
+  </div>
+  <div class="tip">Parked tuning: phone volume max, car volume loud, phone at head height with the bottom mic facing forward. More positions = average of driver, middle and passenger seats.</div>
+</div>
+
+<div class="card">
+  <h2>2 · Measure all bands</h2>
+  <button id="runBtn" class="pri">Measure all bands</button>
+  <button id="contBtn" class="pri" style="display:none">Continue</button>
+  <div class="row">
+    <button id="applyBtn" disabled>I set these → re-measure</button>
+    <button id="finalBtn" disabled>Final check</button>
+  </div>
+  <div id="runStat" class="stat"></div>
+  <canvas id="chart"></canvas>
+  <div class="legend"><span><i style="background:var(--dim);height:1px;border-top:2px dashed var(--dim)"></i>Target</span><span><i style="background:#566070"></i>Previous</span><span><i style="background:var(--acc)"></i>Now</span></div>
+  <table id="tbl"></table>
+  <div id="offTip" class="tip" style="display:none"></div>
+  <button id="copyBtn" disabled>Copy settings</button>
+</div>
+
+<div class="card">
+  <h2>3 · Per-band live</h2>
+  <div class="chips" id="chips"></div>
+  <div class="big"><div class="n" id="liveN">—</div><div class="w" id="liveW">Pick a band, then Start</div></div>
+  <div class="meter"><div class="mid"></div><div class="bar" id="liveBar"></div></div>
+  <div class="row">
+    <button id="liveBtn" class="pri">Start</button>
+    <button id="refBtn">Re-measure 1 kHz ref</button>
+  </div>
+  <div id="liveStat" class="stat"></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const PRESETS={jeep13:[60,100,160,250,400,630,1000,1600,2500,4000,6300,10000,15000],b5:[60,250,1000,4000,12000],b3:[100,1000,10000]};
+const MODES={
+  allround:{name:'All-round',pts:[[20,3],[100,3],[400,0],[6000,0],[10000,1.5],[20000,1.5]],cap:4},
+  hifi:{name:'Hi-Fi',pts:[[20,0],[20000,0]],cap:3},
+  power:{name:'Power',pts:[[20,6],[80,6],[500,0],[5000,0],[8000,2.5],[20000,2.5]],cap:6}
+};
+const POS=['driver head','between the front seats','passenger head'];
+const KEY='cabintune2';
+
+/* ---------- storage / car profiles ---------- */
+function newCar(name,layout,range){return{name,layout,custom:'',mode:'allround',range,step:1,positions:1,current:{},last:null,prev:null}}
+let DB=(()=>{
+  let d=null;try{d=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
+  if(!d||!d.cars||!Object.keys(d.cars).length){
+    d={active:'jeep',cars:{jeep:newCar('Jeep','jeep13',9),merc:newCar('Mercedes A220','b3',6)}};
+    try{const o=JSON.parse(localStorage.getItem('cabintune')||'null');if(o)Object.assign(d.cars.jeep,{layout:o.layout||'jeep13',custom:o.custom||'',mode:o.mode||'allround',range:o.range||9,step:o.step||1,current:o.current||{}})}catch(e){}
+  }
+  if(!d.cars[d.active])d.active=Object.keys(d.cars)[0];
+  return d;
+})();
+let S=DB.cars[DB.active];
+function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}}
+
+function bands(){
+  if(S.layout==='custom'){
+    const a=(S.custom||'').split(/[\s,;]+/).map(s=>{s=s.trim().toLowerCase();if(!s)return NaN;const k=s.endsWith('k');return parseFloat(s)*(k?1000:1)}).filter(f=>f>=20&&f<=20000);
+    return a.length?[...new Set(a)].sort((x,y)=>x-y):PRESETS.jeep13;
+  }
+  return PRESETS[S.layout]||PRESETS.jeep13;
+}
+function target(f){
+  const p=MODES[S.mode].pts,lf=Math.log10(f);
+  if(f<=p[0][0])return p[0][1];
+  for(let i=1;i<p.length;i++){if(f<=p[i][0]){const a=Math.log10(p[i-1][0]),b=Math.log10(p[i][0]);return p[i-1][1]+(lf-a)/(b-a)*(p[i][1]-p[i-1][1])}}
+  return p[p.length-1][1];
+}
+const fmtF=f=>f>=1000?(+(f/1000).toFixed(2)).toString()+'k':String(f);
+const sgn=v=>(v>0?'+':'')+(+v.toFixed(1));
+let abortFlag=false;
+const sleep=ms=>new Promise((r,j)=>setTimeout(()=>abortFlag?j(new Error('Stopped')):r(),ms));
+const roundStep=v=>{const r=Math.round(v/S.step)*S.step;return Object.is(r,-0)?0:r};
+const p2db=p=>10*Math.log10(p+1e-24),db2p=d=>Math.pow(10,d/10);
+
+/* ---------- audio ---------- */
+let ctx,stream,src,an,sink,buf,win,osc,gain,wake,peak=0,clipped=false,lat=300,micWarn=false;
+const settle=f=>Math.max(f<200?1000:800,lat+750);
+/* iPhone only lets audio/speech start inside a tap — call this first thing in every button */
+function unlock(){
+  try{if(!ctx)ctx=new(window.AudioContext||window.webkitAudioContext)();if(ctx.state!=='running')ctx.resume().catch(()=>{})}catch(e){}
+  try{if(!unlock.spoke){speechSynthesis.speak(new SpeechSynthesisUtterance(' '));unlock.spoke=true}}catch(e){}
+}
+async function ensureCtx(){
+  if(!ctx)ctx=new(window.AudioContext||window.webkitAudioContext)();
+  if(ctx.state!=='running')await Promise.race([ctx.resume().catch(()=>{}),new Promise(r=>setTimeout(r,1500))]);
+  if(ctx.state!=='running')throw new Error('iPhone paused the audio — tap the button again.');
+}
+async function openMic(id){
+  try{if('audioSession' in navigator)navigator.audioSession.type='play-and-record'}catch(e){}
+  await ensureCtx();
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  const c={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+  if(id)c.deviceId={exact:id};
+  stream=await navigator.mediaDevices.getUserMedia({audio:c});
+  try{src&&src.disconnect();an&&an.disconnect();sink&&sink.disconnect()}catch(e){}
+  src=ctx.createMediaStreamSource(stream);
+  an=ctx.createAnalyser();an.fftSize=32768;an.smoothingTimeConstant=0;
+  /* route the analyser into a muted node so Safari keeps processing it (no feedback — gain is 0) */
+  sink=ctx.createGain();sink.gain.value=0;
+  src.connect(an);an.connect(sink);sink.connect(ctx.destination);
+  buf=new Float32Array(an.fftSize);win=null;
+}
+/* Goertzel on the newest n samples — fast check used to detect when the tone arrives */
+function tailDb(f,n=4096){
+  an.getFloatTimeDomainData(buf);const N=buf.length,o=N-n,c=2*Math.cos(2*Math.PI*f/ctx.sampleRate);let s1=0,s2=0;
+  for(let i=0;i<n;i++){const w=0.5-0.5*Math.cos(2*Math.PI*i/(n-1)),s=buf[o+i]*w+c*s1-s2;s2=s1;s1=s}
+  return 20*Math.log10(2*Math.sqrt(Math.max(s1*s1+s2*s2-c*s1*s2,0))/((n-1)/2)+1e-12);
+}
+/* before every run: mic gives signal? car plays the tone? how long is the CarPlay delay? */
+async function selfTest(out){
+  out('Checking the mic…');await sleep(800);
+  an.getFloatTimeDomainData(buf);let pk=0;for(let i=0;i<buf.length;i++){const a=Math.abs(buf[i]);if(a>pk)pk=a}
+  if(pk===0)throw new Error('The mic is giving no sound. Close other apps using the mic (calls, Siri, recorder) and tap again.');
+  let base=0;for(let i=0;i<4;i++){await sleep(60);base+=db2p(tailDb(1000))}base=p2db(base/4);
+  out('Checking the car speakers…');toneOn(1000);
+  const t0=performance.now();let hits=0,heard=false;
+  while(performance.now()-t0<3500){await sleep(40);if(tailDb(1000)>base+10){if(++hits>=2){heard=true;break}}else hits=0}
+  const lt=performance.now()-t0;toneOff();
+  if(!heard)throw new Error("Can't hear the test tone. Make sure the car is playing the iPhone (CarPlay source selected), the volume is up, and the iPhone mic isn't covered.");
+  lat=Math.min(1500,Math.max(100,lt-80));
+  await sleep(lat+600);
+}
+const isPhoneMic=l=>/iphone|built-?in|internal/i.test(l);
+function micLabel(){return stream?stream.getAudioTracks()[0].label||'Microphone':''}
+function showMic(){
+  const l=micLabel(),st=$('micStat');
+  if(isPhoneMic(l)){st.className='stat ok';st.textContent='✓ Using '+l}
+  else{st.className='stat warn';st.textContent='⚠ Using "'+l+'" — pick the iPhone mic above if it\'s listed (the car mic gives wrong results).'}
+}
+async function startMic(){
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Mic needs Safari over https.');
+    await openMic();
+    const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+    const phone=devs.find(d=>isPhoneMic(d.label));
+    if(phone&&!isPhoneMic(micLabel())){try{await openMic(phone.deviceId)}catch(e){await openMic()}}
+    micWarn=!isPhoneMic(micLabel());
+    const cur=stream.getAudioTracks()[0].getSettings().deviceId;
+    $('micSel').innerHTML=devs.map(d=>`<option value="${d.deviceId}">${d.label||'Microphone'}</option>`).join('')||'<option value="">Default mic</option>';
+    if(cur)$('micSel').value=cur;else if(phone)$('micSel').value=phone.deviceId;
+    $('micBtn').textContent='Mic on';$('micBtn').classList.remove('pri');
+    showMic();return true;
+  }catch(e){$('micStat').className='stat warn';$('micStat').textContent='Mic error: '+e.message;return false}
+}
+function levelsAt(freqs){
+  an.getFloatTimeDomainData(buf);
+  const N=buf.length;
+  if(!win){win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=0.5-0.5*Math.cos(2*Math.PI*i/(N-1))}
+  let pk=0;for(let i=0;i<N;i+=4){const a=Math.abs(buf[i]);if(a>pk)pk=a}peak=pk;
+  const fs=ctx.sampleRate,ws=(N-1)/2;
+  return freqs.map(f=>{
+    const c=2*Math.cos(2*Math.PI*f/fs);let s1=0,s2=0;
+    for(let i=0;i<N;i++){const s=buf[i]*win[i]+c*s1-s2;s2=s1;s1=s}
+    const p=Math.max(s1*s1+s2*s2-c*s1*s2,0);
+    return 20*Math.log10(2*Math.sqrt(p)/ws+1e-12);
+  });
+}
+async function measure(f,reads=5){let a=0;for(let i=0;i<reads;i++){await sleep(220);a+=db2p(levelsAt([f])[0]);if(peak>0.97)clipped=true}return p2db(a/reads)}
+async function noiseAt(freqs,reads=3){
+  const a=freqs.map(()=>0);
+  for(let i=0;i<reads;i++){await sleep(220);levelsAt(freqs).forEach((d,j)=>a[j]+=db2p(d))}
+  return a.map(x=>p2db(x/reads));
+}
+let level=0.5;
+function toneOn(f){
+  toneOff();
+  osc=ctx.createOscillator();osc.type='sine';osc.frequency.value=f;
+  gain=ctx.createGain();const t=ctx.currentTime;
+  gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level,t+0.05);
+  osc.connect(gain).connect(ctx.destination);osc.start();
+}
+function toneOff(){
+  if(!osc)return;const o=osc,g=gain,t=ctx.currentTime;
+  g.gain.cancelScheduledValues(t);g.gain.setValueAtTime(g.gain.value,t);g.gain.linearRampToValueAtTime(0,t+0.05);
+  o.stop(t+0.07);osc=null;gain=null;
+}
+/* bass bands: average 3 sines across the band to smooth out cabin resonances */
+function bandFreqs(f){return f<300?[f*Math.pow(2,-1/6),f,f*Math.pow(2,1/6)]:[f]}
+/* measure one band; subtract the background noise power so road/engine noise doesn't inflate the result */
+async function measureBand(f,reads){
+  await sleep(lat+500); /* let the previous tone (incl. CarPlay delay) leave the mic buffer before reading the noise */
+  const fs=bandFreqs(f),nz=await noiseAt(fs,2);
+  let sig=0,snr=99;
+  for(let i=0;i<fs.length;i++){
+    toneOn(fs[i]);await sleep(settle(fs[i]));
+    const db=await measure(fs[i],reads);toneOff();await sleep(150);
+    const ps=db2p(db),pn=db2p(nz[i]);
+    sig+=Math.max(ps-pn,ps*0.1);snr=Math.min(snr,db-nz[i]);
+  }
+  return{db:p2db(sig/fs.length),snr};
+}
+async function keepAwake(on){try{if(on&&'wakeLock' in navigator&&!wake)wake=await navigator.wakeLock.request('screen');if(!on&&wake){await wake.release();wake=null}}catch(e){}}
+function say(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1;speechSynthesis.speak(u)}catch(e){}}
+
+/* ---------- full measurement ---------- */
+let busy=false,contResolve=null;
+function stat(t,cls){$('runStat').className='stat'+(cls?' '+cls:'');$('runStat').textContent=t}
+let running=null; /* 'quick' | 'run' | null — that button becomes a Stop button */
+function lock(b,run){
+  busy=b;running=b?(run||null):null;
+  ['runBtn','applyBtn','finalBtn','liveBtn','refBtn','quickBtn','copyBtn'].forEach(id=>$(id).disabled=b);
+  $('quickBtn').textContent=running==='quick'?'■ Stop test':'▶ One-tap test';
+  $('runBtn').textContent=running==='run'?'■ Stop':'Measure all bands';
+  if(running==='quick')$('quickBtn').disabled=false;
+  if(running==='run')$('runBtn').disabled=false;
+  if(!b){$('applyBtn').disabled=!S.last;$('finalBtn').disabled=!S.last;$('copyBtn').disabled=!S.last}
+}
+function stopRun(){abortFlag=true;toneOff();const r=contResolve;contResolve=null;if(r)r()}
+function waitContinue(msg){stat(msg,'warn');say('Move the phone, then tap continue.');$('contBtn').style.display='block';return new Promise(r=>contResolve=r)}
+$('contBtn').onclick=()=>{unlock();$('contBtn').style.display='none';const r=contResolve;contResolve=null;if(r)r()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(busy&&running)stopRun();if(liveOn)stopLive()}});
+
+async function runAll(label,opt={}){
+  if(busy)return false;
+  if(!an&&!(await startMic())){(opt.onStat||stat)('⚠ '+($('micStat').textContent.replace(/^Mic error: /,'')||'Mic blocked — allow microphone access and tap again.'),'warn');runAll.err='mic';return false}
+  stopLive();abortFlag=false;lock(true,opt.run||'run');keepAwake(true);clipped=false;
+  const P=opt.positions||S.positions||1,reads=opt.reads||5,out=opt.onStat||stat;
+  level=opt.level||0.5;
+  try{
+    await ensureCtx();
+    if(opt.delay)await sleep(opt.delay);
+    await selfTest(out);
+    const fr=bands(),relSum={},snrMin={};let refSnr=99;
+    for(let p=0;p<P;p++){
+      if(p>0){await waitContinue(`Move the phone to position ${p+1} of ${P} (${POS[p]}), then tap Continue.`);if(abortFlag)throw new Error('Stopped')}
+      out(`${label}${P>1?` · position ${p+1}/${P}`:''}: 1 kHz reference…`);
+      const r=await measureBand(1000,reads);refSnr=Math.min(refSnr,r.snr);
+      for(let i=0;i<fr.length;i++){
+        const f=fr[i];out(`${label}${P>1?` · pos ${p+1}/${P}`:''}: ${fmtF(f)} Hz  (${i+1}/${fr.length})`);
+        const m=await measureBand(f,reads);
+        relSum[f]=(relSum[f]||0)+(m.db-r.db);snrMin[f]=Math.min(snrMin[f]??99,m.snr);
+      }
+    }
+    const rel={};for(const f in relSum)rel[f]=relSum[f]/P;
+    S.prev=S.last;S.last={rel,snr:snrMin,refSnr,clipped};save();
+    render();return true;
+  }catch(e){out(e.message==='Stopped'?'Stopped — nothing was changed.':'⚠ '+e.message,'warn');runAll.err=e.message;return false}
+  finally{toneOff();level=0.5;abortFlag=false;$('contBtn').style.display='none';lock(false);keepAwake(false)}
+}
+function suggest(){
+  if(!S.last)return null;
+  const fr=bands().filter(f=>S.last.rel[f]!=null);if(!fr.length)return null;
+  const cap=MODES[S.mode].cap,raw={};
+  fr.forEach(f=>{raw[f]=(+(S.current[f]||0))+(target(f)-S.last.rel[f])});
+  const mx=Math.max(...Object.values(raw)),off=mx>cap?mx-cap:0,out={};
+  fr.forEach(f=>{const cur=+(S.current[f]||0);let set=Math.max(-S.range,Math.min(S.range,raw[f]-off));set=roundStep(set);out[f]={cur,set,ch:+(set-cur).toFixed(2)}});
+  return{out,off};
+}
+function render(){
+  draw();
+  const sg=suggest(),t=$('tbl');
+  if(!sg){t.innerHTML='';$('offTip').style.display='none';return}
+  let h='<tr><th>Band</th><th>vs target</th><th>Now</th><th>Change</th><th>Set to</th></tr>';
+  for(const f of bands()){
+    if(!sg.out[f])continue;const o=sg.out[f],err=S.last.rel[f]-target(f),low=S.last.snr[f]<10;
+    const cls=o.ch>0?'up':o.ch<0?'dn':'eq';
+    h+=`<tr><td><b>${fmtF(f)}</b>${low?' <span style="color:var(--warn)">⚠</span>':''}</td><td>${sgn(err)}</td>`+
+       `<td><input type="number" inputmode="decimal" step="${S.step}" data-f="${f}" value="${o.cur}"></td>`+
+       `<td class="${cls}">${o.ch===0?'—':sgn(o.ch)}</td><td><b>${sgn(o.set)}</b></td></tr>`;
+  }
+  t.innerHTML=h;
+  t.querySelectorAll('input').forEach(i=>i.onchange=()=>{S.current[i.dataset.f]=parseFloat(i.value)||0;save();render()});
+  const low=bands().filter(f=>S.last.snr[f]<10).map(fmtF);
+  let tip='';
+  if(sg.off>0.4)tip+=`Everything is shifted down ${sg.off.toFixed(1)} dB so no band boosts past +${MODES[S.mode].cap} (no distortion). Turn the volume knob up a notch to make up for it. `;
+  if(S.last.clipped)tip+='⚠ The mic was overloaded — results may be off. Turn the car volume down a little and measure again. ';
+  if(low.length||S.last.refSnr<10)tip+=`⚠ ${low.length?low.join(', ')+' Hz':'1 kHz'} barely heard over the background noise — treat those bands as rough, or re-measure parked.`;
+  $('offTip').style.display=tip?'block':'none';$('offTip').textContent=tip;
+}
+function summaryText(){
+  const sg=suggest();if(!sg)return '';
+  return `${S.name} · ${MODES[S.mode].name}\n`+bands().filter(f=>sg.out[f]).map(f=>`${fmtF(f)} Hz: ${sgn(sg.out[f].set)}`).join('\n');
+}
+$('runBtn').onclick=async()=>{unlock();if(running==='run'){stopRun();return}if(await runAll('Measuring'))stat('Set your car EQ to the "Set to" column, then tap "I set these".','ok')};
+$('applyBtn').onclick=async()=>{
+  unlock();const sg=suggest();if(!sg)return;
+  for(const f in sg.out)S.current[f]=sg.out[f].set;save();
+  if(await runAll('Re-measuring'))stat('New curve is in orange. Set any changes, or tap Final check.','ok');
+};
+$('finalBtn').onclick=async()=>{
+  unlock();if(!(await runAll('Final check')))return;
+  const bad=bands().filter(f=>{const e=S.last.rel[f]-target(f);const atLimit=Math.abs(+(S.current[f]||0))>=S.range;return Math.abs(e)>1.5&&!atLimit});
+  stat(bad.length?`Still off: ${bad.map(fmtF).join(', ')} Hz — set the new values and check again.`:'✓ All bands within ±1.5 dB of target. Done.',bad.length?'warn':'ok');
+};
+$('copyBtn').onclick=async()=>{try{await navigator.clipboard.writeText(summaryText());stat('Settings copied.','ok')}catch(e){stat('Copy failed.','warn')}};
+
+/* ---------- one-tap quick test (hands-free) ---------- */
+function qstat(t,cls){$('quickStat').className='stat'+(cls?' '+cls:'');$('quickStat').textContent=t}
+$('quickBtn').onclick=async()=>{
+  unlock();
+  if(running==='quick'){stopRun();return}
+  if(busy)return;
+  say('Test starting.');qstat('Starting…');
+  /* quieter tones (−12 dB) so a loud car volume doesn't clip; more reads to beat road noise; 2.5 s wait so the voice prompt isn't measured */
+  const ok=await runAll('Quick test',{run:'quick',positions:1,reads:7,level:0.25,delay:2500,onStat:(t,c)=>qstat(t,c)});
+  if(!ok){say(runAll.err==='Stopped'?'Test stopped.':'Test failed. Check the phone screen.');return}
+  const sg=suggest(),low=bands().filter(f=>S.last.snr[f]<10).length;
+  qstat(`✓ Done. Settings saved under "${S.name}" — apply them when parked (section 2).`+(low?` ${low} band${low>1?'s were':' was'} drowned out by road noise, so treat those as rough.`:''),'ok');
+  if(micWarn)qstat($('quickStat').textContent+' ⚠ It used "'+micLabel()+'", not the iPhone mic, so the results may be off.','warn');
+  say('Test done. Results saved. Set them when you are parked.'+(micWarn?' Warning: it used the car microphone, so results may be off.':''));
+  stat('Quick-test results. Set your car EQ to the "Set to" column when parked.','ok');
+};
+
+/* ---------- chart ---------- */
+function draw(){
+  const c=$('chart'),dpr=window.devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;
+  if(!W)return;
+  c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);
+  const L=28,x=f=>L+(Math.log10(f)-Math.log10(20))/3*(W-L-8),y=d=>H/2-d/15*(H/2-10);
+  g.font='10px -apple-system,sans-serif';g.lineWidth=1;
+  for(const d of[-12,-6,0,6,12]){g.strokeStyle=d?'#1f242b':'#3a414b';g.beginPath();g.moveTo(L,y(d));g.lineTo(W-8,y(d));g.stroke();g.fillStyle='#6b727c';g.fillText((d>0?'+':'')+d,2,y(d)+3)}
+  for(const f of[50,100,200,500,1000,2000,5000,10000]){g.strokeStyle='#1f242b';g.beginPath();g.moveTo(x(f),8);g.lineTo(x(f),H-14);g.stroke();g.fillStyle='#6b727c';g.fillText(fmtF(f),x(f)-8,H-3)}
+  g.setLineDash([5,4]);g.strokeStyle='#8b929c';g.lineWidth=1.5;g.beginPath();
+  for(let i=0;i<=120;i++){const f=20*Math.pow(1000,i/120);i?g.lineTo(x(f),y(target(f))):g.moveTo(x(f),y(target(f)))}
+  g.stroke();g.setLineDash([]);
+  const plot=(m,col)=>{if(!m)return;const fs=Object.keys(m.rel).map(Number).sort((a,b)=>a-b);g.strokeStyle=col;g.fillStyle=col;g.lineWidth=2.5;g.beginPath();
+    fs.forEach((f,i)=>{const v=Math.max(-15,Math.min(15,m.rel[f]));i?g.lineTo(x(f),y(v)):g.moveTo(x(f),y(v))});g.stroke();
+    fs.forEach(f=>{const v=Math.max(-15,Math.min(15,m.rel[f]));g.beginPath();g.arc(x(f),y(v),3.5,0,7);g.fill()})};
+  plot(S.prev,'#566070');plot(S.last,'#ff8a1f');
+}
+
+/* ---------- live per-band ---------- */
+let liveF=null,liveRef=null,liveOn=false,liveTimer=null,ema=null;
+function chips(){
+  const fr=bands();if(!fr.includes(liveF))liveF=fr[0];
+  $('chips').innerHTML=fr.map(f=>`<button data-f="${f}" class="${f===liveF?'on':''}">${fmtF(f)}</button>`).join('');
+  $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>{liveF=+b.dataset.f;chips();if(liveOn){ema=null;toneOn(liveF)}});
+}
+async function measureRef(){
+  $('liveStat').textContent='Measuring 1 kHz reference…';
+  toneOn(1000);await sleep(settle(1000));liveRef=await measure(1000,4);toneOff();await sleep(150);
+  $('liveStat').textContent='Reference set. Adjust the band on the car until it says Good.';
+}
+async function startLive(){
+  if(busy)return;
+  if(!an&&!(await startMic())){$('liveStat').textContent='Mic blocked — allow microphone access and tap again.';return}
+  abortFlag=false;lock(true);$('liveBtn').disabled=false;keepAwake(true);
+  try{await ensureCtx();if(liveRef==null)await measureRef()}catch(e){$('liveStat').textContent='Error: '+e.message;lock(false);return}
+  liveOn=true;ema=null;$('liveBtn').textContent='Stop';toneOn(liveF);
+  const t0=Date.now();
+  liveTimer=setInterval(()=>{
+    if(Date.now()-t0<lat+700&&ema==null)return;
+    const db=levelsAt([liveF])[0];ema=ema==null?db:ema*0.6+db*0.4;
+    if(peak>0.97)$('liveStat').textContent='⚠ Mic overloaded — turn the car volume down a little.';
+    const d=target(liveF)-(ema-liveRef),r=roundStep(d),good=Math.abs(d)<=S.step/2+0.25;
+    const n=$('liveN'),w=$('liveW'),bar=$('liveBar');
+    if(liveF===1000){n.textContent='REF';n.style.color='var(--dim)';w.textContent='1 kHz is the reference — leave it';return}
+    if(good){n.textContent='✓';n.style.color='var(--ok)';w.textContent=fmtF(liveF)+' Hz · Good'}
+    else{const st=r||Math.sign(d)*S.step;n.textContent=sgn(st);n.style.color=d>0?'var(--ok)':'var(--bad)';w.textContent=(d>0?'Raise ':'Lower ')+fmtF(liveF)+' Hz by '+Math.abs(st)}
+    const p=Math.max(-12,Math.min(12,d))/12*50;
+    bar.style.left=(p<0?50+p:50)+'%';bar.style.width=Math.abs(p)+'%';bar.style.background=good?'var(--ok)':'var(--acc)';
+  },250);
+}
+function stopLive(){
+  if(!liveOn)return;liveOn=false;clearInterval(liveTimer);toneOff();keepAwake(false);
+  $('liveBtn').textContent='Start';$('liveN').textContent='—';$('liveN').style.color='';$('liveW').textContent='Stopped';$('liveBar').style.width='0';
+  lock(false);
+}
+$('liveBtn').onclick=()=>{unlock();liveOn?stopLive():startLive()};
+$('refBtn').onclick=async()=>{unlock();if(!an&&!(await startMic())){$('liveStat').textContent='Mic blocked — allow microphone access and tap again.';return}const was=liveOn;stopLive();if(busy)return;lock(true);try{await ensureCtx();await measureRef()}finally{lock(false)}if(was)startLive()};
+
+/* ---------- settings UI ---------- */
+function carUI(){
+  $('car').innerHTML=Object.entries(DB.cars).map(([id,c])=>`<option value="${id}">${c.name.replace(/</g,'&lt;')}</option>`).join('');
+  $('car').value=DB.active;
+}
+function refreshUI(){
+  $('layout').value=S.layout;$('custom').value=S.custom||'';$('custom').style.display=S.layout==='custom'?'block':'none';
+  $('range').value=S.range;$('step').value=String(S.step);$('positions').value=String(S.positions||1);
+  modeUI();liveRef=null;chips();lock(false);render();
+}
+$('car').onchange=()=>{if(busy){carUI();return}stopLive();DB.active=$('car').value;S=DB.cars[DB.active];save();refreshUI()};
+$('addCar').onclick=()=>{if(busy)return;const n=(prompt('Car name')||'').trim();if(!n)return;const id='c'+Date.now();DB.cars[id]=newCar(n,'jeep13',9);DB.active=id;S=DB.cars[id];save();carUI();refreshUI()};
+$('delCar').onclick=()=>{if(busy)return;const ids=Object.keys(DB.cars);if(ids.length<2){alert('Keep at least one car.');return}if(!confirm(`Delete "${S.name}" and its settings?`))return;delete DB.cars[DB.active];DB.active=Object.keys(DB.cars)[0];S=DB.cars[DB.active];save();carUI();refreshUI()};
+$('micBtn').onclick=()=>{unlock();startMic()};
+$('micSel').onchange=async()=>{try{await openMic($('micSel').value||undefined);micWarn=!isPhoneMic(micLabel());showMic()}catch(e){$('micStat').textContent='Mic error: '+e.message}};
+$('layout').onchange=()=>{S.layout=$('layout').value;$('custom').style.display=S.layout==='custom'?'block':'none';S.last=S.prev=null;save();chips();lock(false);render()};
+$('custom').onchange=()=>{S.custom=$('custom').value;S.last=S.prev=null;save();chips();lock(false);render()};
+$('range').onchange=()=>{S.range=Math.max(1,parseFloat($('range').value)||9);save();render()};
+$('step').onchange=()=>{S.step=parseFloat($('step').value);save();render()};
+$('positions').onchange=()=>{S.positions=parseInt($('positions').value)||1;save()};
+function modeUI(){$('modes').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.m===S.mode))}
+$('modes').querySelectorAll('button').forEach(b=>b.onclick=()=>{S.mode=b.dataset.m;save();modeUI();render()});
+window.addEventListener('resize',draw);
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+carUI();refreshUI();
+</script>
+</body>
+</html>
