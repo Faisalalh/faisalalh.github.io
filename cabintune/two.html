@@ -49,6 +49,8 @@ button.pri{background:var(--acc);color:#1a0f00}
 
 <!-- LISTENER -->
 <div id="listener" class="hide">
+  <div class="lbl">Pick the band the iPhone is playing — start with <b>1k</b></div>
+  <div class="grid" id="lgrid"></div>
   <div class="big"><div class="band" id="lBand">Waiting for a tone…</div><div class="n" id="lN">—</div><div class="w" id="lW">Play <b>1k</b> on the iPhone first</div></div>
   <div class="lbl">Car slider for this band is now at</div>
   <div class="stepper"><button id="dec">−</button><b id="curV">0</b><button id="inc">+</button></div>
@@ -97,6 +99,10 @@ function save(){try{localStorage.setItem('ct2',JSON.stringify({ref,cur}))}catch(
 function goertzel(f,fs,n){const o=buf.length-n,c=2*Math.cos(2*Math.PI*f/fs);let s1=0,s2=0;
   for(let i=0;i<n;i++){const w=0.5-0.5*Math.cos(2*Math.PI*i/(n-1)),s=buf[o+i]*w+c*s1-s2;s2=s1;s1=s}
   return 20*Math.log10(2*Math.sqrt(Math.max(s1*s1+s2*s2-c*s1*s2,0))/((n-1)/2)+1e-12)}
+function drawL(){
+  $('lgrid').innerHTML=BANDS.map(f=>`<button data-f="${f}" class="${f===band?'on':''} ${f===1000?'ref':''}">${fmtF(f)}</button>`).join('');
+  $('lgrid').querySelectorAll('button').forEach(b=>b.onclick=()=>{band=+b.dataset.f;ema=null;since=Date.now();quiet=0;drawL();showCur()});
+}
 function showCur(){$('curV').textContent=band&&band!==1000?sgn(cur[band]||0):'—'}
 function tick(){
   an.getFloatTimeDomainData(buf);
@@ -104,11 +110,12 @@ function tick(){
   const lv=BANDS.map(f=>goertzel(f,fs,n));let bi=0;lv.forEach((v,i)=>{if(v>lv[bi])bi=i});
   const second=Math.max(...lv.filter((v,i)=>i!==bi));
   const N=$('lN'),W=$('lW'),B=$('lBand');
-  if(lv[bi]-second<10){if(++quiet>12){B.textContent='No tone heard';N.textContent='…';N.style.color='var(--dim)';W.innerHTML='Tap a band on the iPhone (turn the volume up if it\'s playing)';band=null;showCur()}return}
-  quiet=0;const f=BANDS[bi];
-  if(f!==band){band=f;ema=null;since=Date.now();showCur()}
-  ema=ema==null?lv[bi]:ema*0.8+lv[bi]*0.2;
-  B.textContent=fmtF(f)+' Hz';
+  if(!band){B.textContent='';N.textContent='—';N.style.color='var(--dim)';W.textContent='Pick a band above';return}
+  const si=BANDS.indexOf(band),others=lv.filter((v,i)=>i!==si).sort((a,b)=>a-b),med=others[Math.floor(others.length/2)];
+  B.textContent=fmtF(band)+' Hz';
+  if(lv[si]-med<10){if(++quiet>6){N.textContent='?';N.style.color='var(--warn)';W.innerHTML=`Not hearing ${fmtF(band)} — play <b>${fmtF(band)}</b> on the iPhone (or turn the volume up)`;ema=null;since=Date.now()}return}
+  ema=ema==null?lv[si]:ema*0.8+lv[si]*0.2;
+  quiet=0;const f=band;
   if(Date.now()-since<900){N.textContent='…';N.style.color='var(--dim)';W.textContent='Listening…';return}
   if(f===1000){ref=ema;save();N.textContent='✓';N.style.color='var(--ok)';W.textContent='Reference saved — now tap other bands on the iPhone';return}
   if(ref==null){N.textContent='!';N.style.color='var(--warn)';W.innerHTML='Play <b>1k</b> on the iPhone first';return}
@@ -121,7 +128,7 @@ $('inc').onclick=()=>{if(!band||band===1000)return;cur[band]=Math.min(RANGE,(cur
 $('dec').onclick=()=>{if(!band||band===1000)return;cur[band]=Math.max(-RANGE,(cur[band]||0)-STEP);save();showCur();since=Date.now()};
 $('lReset').onclick=()=>{ref=null;cur={};save();showCur();$('lStat').textContent='Cleared. Play 1k on the iPhone first.'};
 $('asListener').onclick=async()=>{
-  audio();awake();$('pickRole').classList.add('hide');$('listener').classList.remove('hide');
+  audio();awake();$('pickRole').classList.add('hide');$('listener').classList.remove('hide');band=1000;drawL();showCur();
   try{
     const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     const src=ctx.createMediaStreamSource(s);an=ctx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;
