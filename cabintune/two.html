@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d0f12">
+<title>Cabin Tune · Two phones</title>
+<style>
+:root{--bg:#0d0f12;--card:#171a1f;--line:#2a2f37;--txt:#e8eaed;--dim:#8b929c;--acc:#ff8a1f;--ok:#3ecf7a;--bad:#ff5a5a;--warn:#ffc94a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 24px)}
+h1{font-size:24px;margin:0 0 4px}h1 span{color:var(--acc)}
+.sub{color:var(--dim);font-size:13px;margin-bottom:14px}
+button{border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:700;background:#262b33;color:var(--txt);width:100%}
+button.pri{background:var(--acc);color:#1a0f00}
+.role{display:grid;gap:12px}.role button{padding:30px 14px;font-size:22px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
+.grid button{padding:22px 0;font-size:22px}
+.grid button.on{background:var(--acc);color:#1a0f00}
+.grid button.ref{outline:2px solid var(--dim)}
+.big{text-align:center;margin:18px 0 6px}
+.big .band{font-size:22px;color:var(--dim)}
+.big .n{font-size:84px;font-weight:800;line-height:1.05;letter-spacing:-2px}
+.big .w{font-size:20px;font-weight:600;margin-top:6px}
+.stepper{display:flex;align-items:center;justify-content:center;gap:16px;margin:14px 0}
+.stepper button{width:76px;font-size:30px;padding:10px 0}
+.stepper b{font-size:36px;min-width:80px;text-align:center}
+.lbl{text-align:center;color:var(--dim);font-size:14px}
+.stat{color:var(--dim);font-size:14px;text-align:center;margin-top:10px;min-height:20px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>Cabin <span>Tune</span> · two phones</h1>
+<div class="sub">Jeep · 12-band screen EQ, ±3</div>
+
+<div id="pickRole" class="role">
+  <button id="asPlayer" class="pri">🔊 PLAY<br><small style="font-size:15px">iPhone — sound goes out on CarPlay</small></button>
+  <button id="asListener">🎙 LISTEN<br><small style="font-size:15px">Samsung — hold at head height</small></button>
+</div>
+
+<!-- PLAYER -->
+<div id="player" class="hide">
+  <div class="lbl">Tap a band — it plays a steady tone through the car. Start with <b>1k</b> (the reference).</div>
+  <div class="grid" id="pgrid"></div>
+  <button id="pStop">■ Stop sound</button>
+  <div class="stat" id="pStat"></div>
+</div>
+
+<!-- LISTENER -->
+<div id="listener" class="hide">
+  <div class="big"><div class="band" id="lBand">Waiting for a tone…</div><div class="n" id="lN">—</div><div class="w" id="lW">Play <b>1k</b> on the iPhone first</div></div>
+  <div class="lbl">Car slider for this band is now at</div>
+  <div class="stepper"><button id="dec">−</button><b id="curV">0</b><button id="inc">+</button></div>
+  <div class="stat" id="lStat"></div>
+  <button id="lReset" style="margin-top:14px">Reset (clear reference and sliders)</button>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const BANDS=[60,80,100,120,500,1000,1500,2000,7500,10000,12000,15000];
+const RANGE=3,BASS_MAX=2,MAX=3,STEP=1,LEVEL=0.25;
+/* All-round target, relative to 1 kHz */
+const PTS=[[20,3],[100,3],[400,0],[6000,0],[10000,1.5],[20000,1.5]];
+function target(f){const lf=Math.log10(f);if(f<=PTS[0][0])return PTS[0][1];for(let i=1;i<PTS.length;i++){if(f<=PTS[i][0]){const a=Math.log10(PTS[i-1][0]),b=Math.log10(PTS[i][0]);return PTS[i-1][1]+(lf-a)/(b-a)*(PTS[i][1]-PTS[i-1][1])}}return PTS[PTS.length-1][1]}
+const fmtF=f=>f>=1000?(+(f/1000).toFixed(2))+'k':String(f);
+const sgn=v=>(v>0?'+':'')+v;
+let ctx=null,wake=null;
+function audio(){if(!ctx)ctx=new(window.AudioContext||window.webkitAudioContext)();if(ctx.state!=='running')ctx.resume().catch(()=>{})}
+async function awake(){try{if('wakeLock' in navigator&&!wake)wake=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&wake)wake=null,awake()});
+
+/* ---------- PLAYER: steady sine, no mic (so iPhone keeps the sound on CarPlay) ---------- */
+let osc=null,gain=null,playing=null;
+function stopTone(){if(!osc)return;const t=ctx.currentTime;gain.gain.cancelScheduledValues(t);gain.gain.setValueAtTime(gain.gain.value,t);gain.gain.linearRampToValueAtTime(0,t+0.06);osc.stop(t+0.08);osc=null;gain=null}
+function play(f){
+  audio();stopTone();
+  osc=ctx.createOscillator();osc.type='sine';osc.frequency.value=f;gain=ctx.createGain();
+  const t=ctx.currentTime;gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(LEVEL,t+0.06);
+  osc.connect(gain).connect(ctx.destination);osc.start();playing=f;drawP();
+  $('pStat').textContent=`Playing ${fmtF(f)} Hz`+(f===1000?' — reference. Wait for the Samsung to say it got it.':'');
+}
+function drawP(){
+  $('pgrid').innerHTML=BANDS.map(f=>`<button data-f="${f}" class="${f===playing?'on':''} ${f===1000?'ref':''}">${fmtF(f)}</button>`).join('');
+  $('pgrid').querySelectorAll('button').forEach(b=>b.onclick=()=>play(+b.dataset.f));
+}
+$('pStop').onclick=()=>{stopTone();playing=null;drawP();$('pStat').textContent='Stopped'};
+$('asPlayer').onclick=()=>{
+  try{if('audioSession' in navigator)navigator.audioSession.type='playback'}catch(e){}
+  audio();awake();$('pickRole').classList.add('hide');$('player').classList.remove('hide');drawP();
+};
+
+/* ---------- LISTENER: works out which band is playing and where its slider should go ---------- */
+let an,buf,ref=null,cur={},band=null,ema=null,since=0,quiet=0;
+try{const d=JSON.parse(localStorage.getItem('ct2')||'{}');ref=d.ref??null;cur=d.cur||{}}catch(e){}
+function save(){try{localStorage.setItem('ct2',JSON.stringify({ref,cur}))}catch(e){}}
+function goertzel(f,fs,n){const o=buf.length-n,c=2*Math.cos(2*Math.PI*f/fs);let s1=0,s2=0;
+  for(let i=0;i<n;i++){const w=0.5-0.5*Math.cos(2*Math.PI*i/(n-1)),s=buf[o+i]*w+c*s1-s2;s2=s1;s1=s}
+  return 20*Math.log10(2*Math.sqrt(Math.max(s1*s1+s2*s2-c*s1*s2,0))/((n-1)/2)+1e-12)}
+function showCur(){$('curV').textContent=band&&band!==1000?sgn(cur[band]||0):'—'}
+function tick(){
+  an.getFloatTimeDomainData(buf);
+  const fs=ctx.sampleRate,n=Math.min(buf.length,Math.floor(fs*0.3));
+  const lv=BANDS.map(f=>goertzel(f,fs,n));let bi=0;lv.forEach((v,i)=>{if(v>lv[bi])bi=i});
+  const second=Math.max(...lv.filter((v,i)=>i!==bi));
+  const N=$('lN'),W=$('lW'),B=$('lBand');
+  if(lv[bi]-second<10){if(++quiet>12){B.textContent='No tone heard';N.textContent='…';N.style.color='var(--dim)';W.innerHTML='Tap a band on the iPhone (turn the volume up if it\'s playing)';band=null;showCur()}return}
+  quiet=0;const f=BANDS[bi];
+  if(f!==band){band=f;ema=null;since=Date.now();showCur()}
+  ema=ema==null?lv[bi]:ema*0.8+lv[bi]*0.2;
+  B.textContent=fmtF(f)+' Hz';
+  if(Date.now()-since<900){N.textContent='…';N.style.color='var(--dim)';W.textContent='Listening…';return}
+  if(f===1000){ref=ema;save();N.textContent='✓';N.style.color='var(--ok)';W.textContent='Reference saved — now tap other bands on the iPhone';return}
+  if(ref==null){N.textContent='!';N.style.color='var(--warn)';W.innerHTML='Play <b>1k</b> on the iPhone first';return}
+  const c=cur[f]||0,d=target(f)-(ema-ref),cap=f<=160?BASS_MAX:MAX;
+  let want=Math.round(c+d);want=Math.max(-RANGE,Math.min(cap,want));
+  if(want===c){N.textContent='✓';N.style.color='var(--ok)';W.textContent=Math.abs(d)<=0.75?'Spot on — next band':'As good as this slider gets — next band'}
+  else{N.textContent=sgn(want);N.style.color=want>c?'var(--ok)':'var(--bad)';W.textContent=`Set the ${fmtF(f)} slider to ${sgn(want)}`}
+}
+$('inc').onclick=()=>{if(!band||band===1000)return;cur[band]=Math.min(RANGE,(cur[band]||0)+STEP);save();showCur();since=Date.now()};
+$('dec').onclick=()=>{if(!band||band===1000)return;cur[band]=Math.max(-RANGE,(cur[band]||0)-STEP);save();showCur();since=Date.now()};
+$('lReset').onclick=()=>{ref=null;cur={};save();showCur();$('lStat').textContent='Cleared. Play 1k on the iPhone first.'};
+$('asListener').onclick=async()=>{
+  audio();awake();$('pickRole').classList.add('hide');$('listener').classList.remove('hide');
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const src=ctx.createMediaStreamSource(s);an=ctx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;
+    const z=ctx.createGain();z.gain.value=0;src.connect(an);an.connect(z);z.connect(ctx.destination);
+    buf=new Float32Array(an.fftSize);
+    $('lStat').textContent='Mic on: '+(s.getAudioTracks()[0].label||'microphone');
+    setInterval(tick,150);
+  }catch(e){$('lStat').textContent='⚠ Mic error: '+e.message+' — allow the microphone and reload.'}
+};
+</script>
+</body>
+</html>
