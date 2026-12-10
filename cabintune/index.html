@@ -63,7 +63,7 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
 </head>
 <body>
 <h1>Cabin <span>Tune</span></h1>
-<div class="sub">v2.7 · plays tones through the car, listens with the iPhone mic</div>
+<div class="sub">v2.8 · plays tones through the car, listens with the iPhone mic</div>
 
 <div class="card">
   <h2>Fast test</h2>
@@ -140,6 +140,9 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
   <label style="text-align:center">Car slider for this band is now at</label>
   <div class="stepper"><button id="prevB" title="Previous band">‹</button><button id="dec">−</button><b id="curV">0</b><button id="inc">+</button><button id="nextB" title="Next band">›</button></div>
   <label class="chk"><input type="checkbox" id="autoNext" checked> Go to the next band automatically when it's right</label>
+  <label>Two phones (keeps the iPhone's sound on CarPlay)</label>
+  <div class="row"><button id="lPlay">🔊 Live play<br><small>iPhone</small></button><button id="lListen">🎙 Live listen<br><small>Samsung</small></button></div>
+  <div class="stat">Tap <b>Live listen</b> on the Samsung and hold it at head height. Tap <b>Live play</b> on the iPhone and pick the band on the iPhone. The Samsung follows whichever band the iPhone is playing and tells you where to set the slider.</div>
   <div class="row">
     <button id="liveBtn" class="pri">Start</button>
     <button id="refBtn">Re-measure 1 kHz ref</button>
@@ -351,6 +354,10 @@ function lock(b,run){
   $('playOnly').innerHTML=running==='play'?'■ Stop':'🔊 Play only<br><small>on the iPhone</small>';
   $('listenOnly').innerHTML=running==='listen'?'■ Stop':'🎙 Listen only<br><small>on the other phone</small>';
   if(running==='play')$('playOnly').disabled=false;if(running==='listen')$('listenOnly').disabled=false;
+  ['lPlay','lListen'].forEach(id=>$(id).disabled=b);
+  $('lPlay').innerHTML=running==='lplay'?'■ Stop':'🔊 Live play<br><small>iPhone</small>';
+  $('lListen').innerHTML=running==='llisten'?'■ Stop':'🎙 Live listen<br><small>Samsung</small>';
+  if(running==='lplay')$('lPlay').disabled=false;if(running==='llisten')$('lListen').disabled=false;
   if(!b){$('applyBtn').disabled=!S.last;$('finalBtn').disabled=!S.last;$('copyBtn').disabled=!S.last}
 }
 function stopRun(){abortFlag=true;toneOff();stopSched();const r=contResolve;contResolve=null;if(r)r()}
@@ -621,12 +628,12 @@ function chips(){
   $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>goBand(+b.dataset.f));
   showCur();
 }
-function goBand(f){clearTimeout(advTimer);liveF=f;chips();if(liveOn&&liveTimer)playLiveBand().catch(()=>{})}
+function goBand(f){clearTimeout(advTimer);liveF=f;chips();if(liveOn&&liveTimer)playLiveBand().catch(()=>{});if(running==='lplay'){$('liveN').textContent=fmtF(f)}}
 function stepBand(dir){const fr=bands(),i=fr.indexOf(liveF)+dir;if(i>=0&&i<fr.length)goBand(fr[i]);else if(dir>0&&liveOn)finishLive()}
 function finishLive(){stopLive();$('liveN').textContent='✓';$('liveN').style.color='var(--ok)';$('liveW').textContent='All bands done';liveMsg('Finished. Your slider values are saved in the table above.');render()}
 $('prevB').onclick=()=>stepBand(-1);$('nextB').onclick=()=>stepBand(1);
-$('inc').onclick=()=>{S.current[liveF]=Math.min(S.range,curOf(liveF)+S.step);save();showCur();hist=[];goodSince=0;render()};
-$('dec').onclick=()=>{S.current[liveF]=Math.max(-S.range,curOf(liveF)-S.step);save();showCur();hist=[];goodSince=0;render()};
+$('inc').onclick=()=>{S.current[liveF]=Math.min(S.range,curOf(liveF)+S.step);save();showCur();hist=[];goodSince=0;if(llState)llState.hist=[];render()};
+$('dec').onclick=()=>{S.current[liveF]=Math.max(-S.range,curOf(liveF)-S.step);save();showCur();hist=[];goodSince=0;if(llState)llState.hist=[];render()};
 /* silence → read the background at this band → play it */
 async function playLiveBand(){
   switching=true;toneOff();hist=[];goodSince=0;ema=null;
@@ -689,6 +696,77 @@ function stopLive(){
 }
 $('liveBtn').onclick=()=>{unlock();if(liveOn)stopLive();else{doneBands.clear();chips();startLive()}};
 $('refBtn').onclick=()=>{unlock();liveRef=null;liveChecked=false;if(liveOn){stopLive();setTimeout(startLive,120)}else startLive()};
+
+/* ---------- two-phone LIVE: iPhone loops [1 kHz ref beep → band tone]; the other phone listens and follows the band ---------- */
+const RB=0.35,BT=1.05,CG=0.1,CYC=RB+CG+BT+CG;
+let lpTimer=null,lpNext=0;
+function lpSchedule(){
+  while(lpNext<ctx.currentTime+2*CYC){
+    const a=lpNext,f=liveF,lv=0.25;
+    const beep=(fr,t0,dur)=>{const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=fr;
+      g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(lv,t0+0.01);g.gain.setValueAtTime(lv,t0+dur-0.01);g.gain.linearRampToValueAtTime(0,t0+dur);
+      o.connect(g).connect(ctx.destination);o.start(t0);o.stop(t0+dur+0.02);sched.push(o)};
+    beep(1000,a,RB);if(f!==1000)beep(f,a+RB+CG,BT);
+    lpNext+=CYC;if(sched.length>40)sched=sched.slice(-20);
+  }
+}
+async function livePlay(){
+  if(busy)return;
+  try{if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;src&&src.disconnect();an=null}}catch(e){}
+  try{if('audioSession' in navigator)navigator.audioSession.type='playback'}catch(e){}
+  abortFlag=false;lock(true,'lplay');keepAwake(true);
+  try{await ensureCtx()}catch(e){liveMsg('⚠ '+e.message);lock(false);keepAwake(false);return}
+  lpNext=ctx.currentTime+0.3;lpSchedule();lpTimer=setInterval(lpSchedule,300);
+  liveMsg('Playing through CarPlay. Pick the band here — the Samsung shows where to set it.');
+  $('liveN').textContent=fmtF(liveF);$('liveN').style.color='var(--acc)';$('liveW').textContent='Now playing';
+}
+function stopLivePlay(){clearInterval(lpTimer);lpTimer=null;stopSched();lock(false);keepAwake(false);liveMsg('Stopped.');$('liveN').textContent='—';$('liveW').textContent='Stopped'}
+let llTimer=null,llState=null;
+async function liveListen(){
+  if(busy)return;
+  liveMsg('Starting the mic…');
+  if(!an&&!(await startMic())){liveMsg('⚠ '+($('micStat').textContent.replace(/^Mic error: /,'')||'Mic blocked — allow microphone access and tap again.'));return}
+  abortFlag=false;lock(true,'llisten');keepAwake(true);
+  try{await ensureCtx();await sleep(900)}catch(e){liveMsg('⚠ '+e.message);lock(false);keepAwake(false);return}
+  if(!recOK()){liveMsg("⚠ This phone's browser isn't giving the app the mic recording. Try Chrome.");lock(false);keepAwake(false);return}
+  llState={cur:null,refBurst:[],bandBurst:[],ref:null,band:null,hist:[],quiet:0};
+  liveMsg('Listening — now tap Live play on the iPhone.');$('liveN').textContent='…';$('liveW').textContent='Waiting for the iPhone';
+  const fr=bands(),freqs=[1000,...fr.filter(f=>f!==1000)];
+  llTimer=setInterval(()=>{
+    const x=micTail(Math.floor(0.25*ctx.sampleRate)),fs=ctx.sampleRate;
+    const lv=freqs.map(f=>segDb(x,0,x.length,f,fs));
+    let bi=0;lv.forEach((v,i)=>{if(v>lv[bi])bi=i});
+    const second=Math.max(...lv.filter((v,i)=>i!==bi)),dom=lv[bi]-second>8,st=llState;
+    if(!dom){st.quiet++;if(st.quiet>40){$('liveN').textContent='?';$('liveN').style.color='var(--warn)';$('liveW').textContent="Can't hear the iPhone's tones — turn the car volume up"}}
+    else st.quiet=0;
+    const which=dom?freqs[bi]:null;
+    /* burst ends → finalise it */
+    if(st.cur===1000&&which!==1000&&st.refBurst.length){st.ref=Math.max(...st.refBurst);st.refBurst=[]}
+    if(st.cur&&st.cur!==1000&&which!==st.cur&&st.bandBurst.length>=4){
+      const b=st.bandBurst.slice().sort((a,c)=>a-c),med=b[Math.floor(b.length/2)];
+      if(st.ref!=null){st.hist.push({f:st.cur,rel:med-st.ref});st.hist=st.hist.filter(h=>h.f===st.cur).slice(-3);llShow(st.cur)}
+      st.bandBurst=[];
+    }
+    if(which===1000)st.refBurst.push(lv[bi]);
+    else if(which){if(which!==st.cur){st.bandBurst=[];if(st.cur!==1000)st.hist=[]}st.bandBurst.push(lv[bi]);if(liveF!==which){liveF=which;chips()}}
+    if(which)st.cur=which;
+  },60);
+}
+function llShow(f){
+  const h=llState.hist,n=$('liveN'),w=$('liveW'),bar=$('liveBar');
+  const rel=h[h.length-1].rel,steady=h.length>=2&&Math.max(...h.map(x=>x.rel))-Math.min(...h.map(x=>x.rel))<1.5;
+  const d=target(f)-rel,cur=curOf(f),cap=f<=160?Math.min(S.bassMax??99,S.range):Math.min(S.maxBoost??99,S.range);
+  let want=roundStep(cur+d);want=Math.max(-S.range,Math.min(cap,want));
+  const right=Math.abs(d)<=S.step/2+0.25||want===cur;
+  const p=Math.max(-6,Math.min(6,d))/6*50;bar.style.left=(p<0?50+p:50)+'%';bar.style.width=Math.abs(p)+'%';bar.style.background=right?'var(--ok)':'var(--acc)';
+  if(!steady){n.textContent=right?'✓':sgn(want);n.style.color='var(--dim)';w.textContent=fmtF(f)+' Hz · settling…';return}
+  if(right){n.textContent='✓';n.style.color='var(--ok)';w.textContent=`${fmtF(f)} Hz at ${sgn(cur)} — ${Math.abs(d)>S.step/2+0.25?'as good as this slider can get':'spot on'}. Pick the next band on the iPhone.`;doneBands.add(f)}
+  else{n.textContent=sgn(want);n.style.color=want>cur?'var(--ok)':'var(--bad)';w.textContent=`Set the ${fmtF(f)} Hz slider to ${sgn(want)}`+(cur!==0?` (it's at ${sgn(cur)} now)`:'')}
+}
+function stopLiveListen(){clearInterval(llTimer);llTimer=null;lock(false);keepAwake(false);liveMsg('Stopped.');chips()}
+$('lPlay').onclick=()=>{unlock();if(running==='lplay')stopLivePlay();else livePlay()};
+$('lListen').onclick=()=>{unlock();if(running==='llisten')stopLiveListen();else{doneBands.clear();liveListen()}};
+/* the slider stepper must reset the reading history when used during live listen */
 
 /* ---------- settings UI ---------- */
 function carUI(){
