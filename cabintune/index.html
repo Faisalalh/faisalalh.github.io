@@ -57,13 +57,14 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
 </head>
 <body>
 <h1>Cabin <span>Tune</span></h1>
-<div class="sub">v2.2 · plays tones through the car, listens with the iPhone mic</div>
+<div class="sub">v2.4 · plays tones through the car, listens with the iPhone mic</div>
 
 <div class="card">
-  <h2>Quick test</h2>
+  <h2>Fast test</h2>
   <button id="quickBtn" class="pri">▶ One-tap test</button>
-  <div id="quickStat" class="stat">Mount the phone, tap once, and drive. It runs by itself and tells you when it's done.</div>
-  <div class="tip">Loud is fine. Don't go all the way to max volume: steady test tones at max can clip the amp and damage speakers. Apply the results when you're parked.</div>
+  <div id="quickStat" class="stat">Tap once — about 15 seconds of short, quiet beeps. It records the whole thing so you can send it.</div>
+  <button id="saveRec" style="display:none">⬆ Save / send recording</button>
+  <div class="tip">Normal listening volume is enough — the beeps are quiet. Apply the results when you're parked.</div>
 </div>
 
 <div class="card">
@@ -183,7 +184,7 @@ const roundStep=v=>{const r=Math.round(v/S.step)*S.step;return Object.is(r,-0)?0
 const p2db=p=>10*Math.log10(p+1e-24),db2p=d=>Math.pow(10,d/10);
 
 /* ---------- audio ---------- */
-let ctx,stream,src,an,sink,buf,win,osc,gain,wake,peak=0,clipped=false,lat=300,micWarn=false;
+let ctx,stream,src,an,sink,sp,buf,win,osc,gain,wake,peak=0,clipped=false,lat=300,micWarn=false,capturing=false,chunks=[],sched=[],recBlob=null,recInfo='',ring=null,ringPos=0;
 const settle=f=>Math.max(f<200?1000:800,lat+750);
 /* iPhone only lets audio/speech start inside a tap — call this first thing in every button */
 function unlock(){
@@ -202,12 +203,18 @@ async function openMic(id){
   const c={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
   if(id)c.deviceId={exact:id};
   stream=await navigator.mediaDevices.getUserMedia({audio:c});
-  try{src&&src.disconnect();an&&an.disconnect();sink&&sink.disconnect()}catch(e){}
+  try{src&&src.disconnect();an&&an.disconnect();sp&&sp.disconnect();sink&&sink.disconnect()}catch(e){}
   src=ctx.createMediaStreamSource(stream);
   an=ctx.createAnalyser();an.fftSize=32768;an.smoothingTimeConstant=0;
   /* route the analyser into a muted node so Safari keeps processing it (no feedback — gain is 0) */
   sink=ctx.createGain();sink.gain.value=0;
   src.connect(an);an.connect(sink);sink.connect(ctx.destination);
+  /* raw mic recorder (for the fast test + the saved recording) */
+  sp=ctx.createScriptProcessor(4096,1,1);
+  ring=new Float32Array(ctx.sampleRate*2);ringPos=0;
+  sp.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0);if(capturing)chunks.push(new Float32Array(d));
+    for(let i=0;i<d.length;i++){ring[ringPos]=d[i];ringPos=(ringPos+1)%ring.length}};
+  src.connect(sp);sp.connect(sink);
   buf=new Float32Array(an.fftSize);win=null;
 }
 /* Goertzel on the newest n samples — fast check used to detect when the tone arrives */
@@ -315,7 +322,7 @@ function lock(b,run){
   if(running==='run')$('runBtn').disabled=false;
   if(!b){$('applyBtn').disabled=!S.last;$('finalBtn').disabled=!S.last;$('copyBtn').disabled=!S.last}
 }
-function stopRun(){abortFlag=true;toneOff();const r=contResolve;contResolve=null;if(r)r()}
+function stopRun(){abortFlag=true;toneOff();stopSched();const r=contResolve;contResolve=null;if(r)r()}
 function waitContinue(msg){stat(msg,'warn');say('Move the phone, then tap continue.');$('contBtn').style.display='block';return new Promise(r=>contResolve=r)}
 $('contBtn').onclick=()=>{unlock();$('contBtn').style.display='none';const r=contResolve;contResolve=null;if(r)r()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(busy&&running)stopRun();if(liveOn)stopLive()}});
@@ -397,21 +404,98 @@ $('finalBtn').onclick=async()=>{
 };
 $('copyBtn').onclick=async()=>{try{await navigator.clipboard.writeText(summaryText());stat('Settings copied.','ok')}catch(e){stat('Copy failed.','warn')}};
 
-/* ---------- one-tap quick test (hands-free) ---------- */
+/* ---------- fast test: short quiet beeps, recorded, analysed from the recording ---------- */
+const TONE=0.4,GAP=0.06,NOISE=0.8,FAST_LEVEL=0.15;
+function stopSched(){sched.forEach(o=>{try{o.stop()}catch(e){}});sched=[]}
+function segDb(x,a,b,f,fs){
+  a=Math.max(0,Math.round(a));b=Math.min(x.length,Math.round(b));const n=b-a;if(n<64)return -200;
+  const c=2*Math.cos(2*Math.PI*f/fs);let s1=0,s2=0;
+  for(let i=0;i<n;i++){const w=0.5-0.5*Math.cos(2*Math.PI*i/(n-1)),s=x[a+i]*w+c*s1-s2;s2=s1;s1=s}
+  return 20*Math.log10(2*Math.sqrt(Math.max(s1*s1+s2*s2-c*s1*s2,0))/((n-1)/2)+1e-12);
+}
+function toWav(x,fs){
+  const n=x.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,fs,true);v.setUint32(28,fs*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){const t=Math.max(-1,Math.min(1,x[i]));v.setInt16(44+i*2,t<0?t*32768:t*32767,true)}
+  return new Blob([b],{type:'audio/wav'});
+}
+async function fastTest(out){
+  if(busy)return false;
+  if(!an&&!(await startMic())){out('⚠ '+($('micStat').textContent.replace(/^Mic error: /,'')||'Mic blocked — allow microphone access and tap again.'),'warn');runAll.err='mic';return false}
+  stopLive();abortFlag=false;lock(true,'quick');keepAwake(true);level=FAST_LEVEL;clipped=false;
+  try{
+    await ensureCtx();
+    await selfTest(out);
+    const fr=bands(),fs=ctx.sampleRate,list=[{band:1000,f:1000}];
+    fr.forEach(b=>bandFreqs(b).forEach(f=>list.push({band:b,f})));
+    chunks=[];capturing=true;
+    const t0=ctx.currentTime+NOISE+0.2;
+    list.forEach((t,i)=>{
+      const a=t0+i*(TONE+GAP),b=a+TONE,o=ctx.createOscillator(),g=ctx.createGain();
+      o.type='sine';o.frequency.value=t.f;
+      g.gain.setValueAtTime(0,a);g.gain.linearRampToValueAtTime(level,a+0.01);g.gain.setValueAtTime(level,b-0.01);g.gain.linearRampToValueAtTime(0,b);
+      o.connect(g).connect(ctx.destination);o.start(a);o.stop(b+0.02);sched.push(o);
+    });
+    const total=(NOISE+0.2+list.length*(TONE+GAP))*1000+lat+600,tEnd=Date.now()+total;
+    while(Date.now()<tEnd){out(`Listening… ${Math.ceil((tEnd-Date.now())/1000)} s`);await sleep(Math.min(500,Math.max(1,tEnd-Date.now())))}
+    capturing=false;sched=[];
+    /* stitch the recording */
+    const n=chunks.reduce((a,c)=>a+c.length,0),x=new Float32Array(n);let p=0;for(const c of chunks){x.set(c,p);p+=c.length}chunks=[];
+    if(n<fs)throw new Error('The recording came out empty — tap again.');
+    let pk=0;for(let i=0;i<n;i++){const v=Math.abs(x[i]);if(v>pk)pk=v}clipped=pk>0.97;
+    /* find where the first (1 kHz) beep starts in the recording */
+    const W=1024,H=128,nEnd=Math.floor(NOISE*0.6*fs);
+    let base=0,cnt=0;for(let i=0;i+W<nEnd;i+=W){base+=db2p(segDb(x,i,i+W,1000,fs));cnt++}base=p2db(base/Math.max(1,cnt));
+    let on=-1;for(let i=Math.floor(NOISE*0.5*fs);i+W<n;i+=H){if(segDb(x,i,i+W,1000,fs)>base+12){on=i;break}}
+    if(on<0)throw new Error("Couldn't hear the beeps in the recording — turn the car volume up a little and tap again.");
+    const s0=on+W*0.6;
+    /* background noise per frequency (stretch before the first beep) */
+    const nA=Math.max(0,on-W-Math.floor(0.6*fs)),nB=Math.max(nA+W,on-W);
+    const agg={};
+    list.forEach((t,i)=>{
+      const a=s0+(i*(TONE+GAP)+0.09)*fs,b=s0+(i*(TONE+GAP)+TONE-0.05)*fs;
+      const db=segDb(x,a,b,t.f,fs),nz=segDb(x,nA,nB,t.f,fs),ps=db2p(db),pn=db2p(nz);
+      const g=agg[t.band]||(agg[t.band]={p:0,k:0,snr:99});g.p+=Math.max(ps-pn,ps*0.1);g.k++;g.snr=Math.min(g.snr,db-nz);
+    });
+    const ref=p2db(agg[1000].p/agg[1000].k),rel={},snr={};
+    fr.forEach(b=>{const g=agg[b];rel[b]=p2db(g.p/g.k)-ref;snr[b]=g.snr});
+    S.prev=S.last;S.last={rel,snr,refSnr:agg[1000].snr,clipped};save();render();
+    /* recording + info file */
+    recBlob=toWav(x,fs);
+    const sg=suggest();
+    recInfo=[`Cabin Tune ${$('quickBtn').closest('body').querySelector('.sub').textContent.split(' ')[0]} fast test`,
+      `Date: ${new Date().toString()}`,`Car: ${S.name} | Mode: ${MODES[S.mode].name} | Mic: ${micLabel()}`,
+      `Sample rate: ${fs} Hz | Tone level: ${level} | CarPlay delay: ${Math.round(lat)} ms | Clipped: ${clipped}`,
+      `First beep starts at sample ${Math.round(s0)} (${(s0/fs).toFixed(3)} s). Each beep ${TONE*1000} ms, gap ${GAP*1000} ms.`,
+      `Beep order: ${list.map(t=>Math.round(t.f)).join(', ')} Hz`,'',
+      'Band | level vs 1k (dB) | target | SNR (dB) | now | set to',
+      ...fr.map(b=>`${fmtF(b)} | ${sgn(rel[b])} | ${sgn(target(b))} | ${snr[b].toFixed(0)} | ${sgn(+(S.current[b]||0))} | ${sg&&sg.out[b]?sgn(sg.out[b].set):'-'}`)
+    ].join('\n');
+    $('saveRec').style.display='block';
+    return true;
+  }catch(e){out(e.message==='Stopped'?'Stopped — nothing was changed.':'⚠ '+e.message,'warn');runAll.err=e.message;return false}
+  finally{capturing=false;stopSched();toneOff();level=0.5;abortFlag=false;lock(false);keepAwake(false)}
+}
 function qstat(t,cls){$('quickStat').className='stat'+(cls?' '+cls:'');$('quickStat').textContent=t}
 $('quickBtn').onclick=async()=>{
   unlock();
   if(running==='quick'){stopRun();return}
   if(busy)return;
-  say('Test starting.');qstat('Starting…');
-  /* quieter tones (−12 dB) so a loud car volume doesn't clip; more reads to beat road noise; 2.5 s wait so the voice prompt isn't measured */
-  const ok=await runAll('Quick test',{run:'quick',positions:1,reads:7,level:0.25,delay:2500,onStat:(t,c)=>qstat(t,c)});
-  if(!ok){say(runAll.err==='Stopped'?'Test stopped.':'Test failed. Check the phone screen.');return}
-  const sg=suggest(),low=bands().filter(f=>S.last.snr[f]<10).length;
-  qstat(`✓ Done. Settings saved under "${S.name}" — apply them when parked (section 2).`+(low?` ${low} band${low>1?'s were':' was'} drowned out by road noise, so treat those as rough.`:''),'ok');
-  if(micWarn)qstat($('quickStat').textContent+' ⚠ It used "'+micLabel()+'", not the iPhone mic, so the results may be off.','warn');
-  say('Test done. Results saved. Set them when you are parked.'+(micWarn?' Warning: it used the car microphone, so results may be off.':''));
-  stat('Quick-test results. Set your car EQ to the "Set to" column when parked.','ok');
+  $('saveRec').style.display='none';qstat('Starting…');
+  const ok=await fastTest(qstat);
+  if(!ok){say(runAll.err==='Stopped'?'Stopped.':'Test failed. Check the screen.');return}
+  const low=bands().filter(f=>S.last.snr[f]<10).length;
+  qstat(`✓ Done. Settings are in section 2.`+(low?` ${low} band${low>1?'s were':' was'} too quiet over the background noise — treat as rough.`:'')+(micWarn?` ⚠ It used "${micLabel()}", not the iPhone mic.`:''),micWarn?'warn':'ok');
+  stat('Fast-test results. Set your car EQ to the "Set to" column.','ok');
+  say('Done.');
+};
+$('saveRec').onclick=async()=>{
+  if(!recBlob)return;
+  const name='CabinTune-'+(S.name||'car').replace(/[^A-Za-z0-9]+/g,'')+'-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-');
+  const f1=new File([recBlob],name+'.wav',{type:'audio/wav'}),f2=new File([recInfo],name+'.txt',{type:'text/plain'});
+  if(navigator.canShare&&navigator.canShare({files:[f1,f2]})){try{await navigator.share({files:[f1,f2],title:'Cabin Tune recording'})}catch(e){}return}
+  for(const f of[f1,f2]){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove()}
 };
 
 /* ---------- chart ---------- */
@@ -433,31 +517,35 @@ function draw(){
 }
 
 /* ---------- live per-band ---------- */
-let liveF=null,liveRef=null,liveOn=false,liveTimer=null,ema=null;
+let liveF=null,liveRef=null,liveOn=false,liveTimer=null,ema=null,liveT0=0,liveChecked=false;
+/* newest n mic samples from the recorder's ring buffer */
+function ringTail(n){const L=ring.length;n=Math.min(n,L);const x=new Float32Array(n);for(let i=0;i<n;i++)x[i]=ring[(ringPos-n+i+L)%L];return x}
+function liveDb(f,sec){const x=ringTail(Math.floor(sec*ctx.sampleRate));let pk=0;for(let i=0;i<x.length;i++){const v=Math.abs(x[i]);if(v>pk)pk=v}peak=pk;return segDb(x,0,x.length,f,ctx.sampleRate)}
+function liveMsg(t){$('liveStat').textContent=t}
 function chips(){
   const fr=bands();if(!fr.includes(liveF))liveF=fr[0];
   $('chips').innerHTML=fr.map(f=>`<button data-f="${f}" class="${f===liveF?'on':''}">${fmtF(f)}</button>`).join('');
-  $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>{liveF=+b.dataset.f;chips();if(liveOn){ema=null;toneOn(liveF)}});
-}
-async function measureRef(){
-  $('liveStat').textContent='Measuring 1 kHz reference…';
-  toneOn(1000);await sleep(settle(1000));liveRef=await measure(1000,4);toneOff();await sleep(150);
-  $('liveStat').textContent='Reference set. Adjust the band on the car until it says Good.';
+  $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>{liveF=+b.dataset.f;chips();if(liveOn&&liveTimer){ema=null;liveT0=Date.now();toneOn(liveF);liveMsg(`Playing ${fmtF(liveF)} Hz — change that band on the car until it says Good.`)}});
 }
 async function startLive(){
-  if(busy)return;
-  if(!an&&!(await startMic())){$('liveStat').textContent='Mic blocked — allow microphone access and tap again.';return}
-  abortFlag=false;lock(true);$('liveBtn').disabled=false;keepAwake(true);
-  try{await ensureCtx();if(liveRef==null)await measureRef()}catch(e){$('liveStat').textContent='Error: '+e.message;lock(false);return}
-  liveOn=true;ema=null;$('liveBtn').textContent='Stop';toneOn(liveF);
-  const t0=Date.now();
+  if(busy){liveMsg('Another test is still running — tap its Stop first.');return}
+  liveMsg('Starting…');
+  if(!an&&!(await startMic())){liveMsg('⚠ '+($('micStat').textContent.replace(/^Mic error: /,'')||'Mic blocked — allow microphone access and tap again.'));return}
+  abortFlag=false;lock(true);$('liveBtn').disabled=false;$('liveBtn').textContent='Stop';keepAwake(true);level=FAST_LEVEL;liveOn=true;
+  try{
+    await ensureCtx();
+    if(!liveChecked){await selfTest(liveMsg);liveChecked=true}
+    if(liveRef==null){liveMsg('Measuring the 1 kHz reference…');toneOn(1000);await sleep(lat+700);liveRef=liveDb(1000,0.4);toneOff();await sleep(lat+300)}
+  }catch(e){liveMsg(e.message==='Stopped'?'Stopped.':'⚠ '+e.message);liveOn=false;toneOff();level=0.5;$('liveBtn').textContent='Start';lock(false);keepAwake(false);return}
+  liveMsg(`Playing ${fmtF(liveF)} Hz — change that band on the car until it says Good.`);
+  toneOn(liveF);ema=null;liveT0=Date.now();
   liveTimer=setInterval(()=>{
-    if(Date.now()-t0<lat+700&&ema==null)return;
-    const db=levelsAt([liveF])[0];ema=ema==null?db:ema*0.6+db*0.4;
-    if(peak>0.97)$('liveStat').textContent='⚠ Mic overloaded — turn the car volume down a little.';
-    const d=target(liveF)-(ema-liveRef),r=roundStep(d),good=Math.abs(d)<=S.step/2+0.25;
+    if(Date.now()-liveT0<lat+450)return;
+    const db=liveDb(liveF,0.3);ema=ema==null?db:ema*0.6+db*0.4;
     const n=$('liveN'),w=$('liveW'),bar=$('liveBar');
+    if(peak>0.97)liveMsg('⚠ Mic overloaded — turn the car volume down a little.');
     if(liveF===1000){n.textContent='REF';n.style.color='var(--dim)';w.textContent='1 kHz is the reference — leave it';return}
+    const d=target(liveF)-(ema-liveRef),r=roundStep(d),good=Math.abs(d)<=S.step/2+0.25;
     if(good){n.textContent='✓';n.style.color='var(--ok)';w.textContent=fmtF(liveF)+' Hz · Good'}
     else{const st=r||Math.sign(d)*S.step;n.textContent=sgn(st);n.style.color=d>0?'var(--ok)':'var(--bad)';w.textContent=(d>0?'Raise ':'Lower ')+fmtF(liveF)+' Hz by '+Math.abs(st)}
     const p=Math.max(-12,Math.min(12,d))/12*50;
@@ -465,12 +553,12 @@ async function startLive(){
   },250);
 }
 function stopLive(){
-  if(!liveOn)return;liveOn=false;clearInterval(liveTimer);toneOff();keepAwake(false);
+  if(!liveOn)return;liveOn=false;abortFlag=true;clearInterval(liveTimer);liveTimer=null;toneOff();keepAwake(false);level=0.5;
   $('liveBtn').textContent='Start';$('liveN').textContent='—';$('liveN').style.color='';$('liveW').textContent='Stopped';$('liveBar').style.width='0';
-  lock(false);
+  lock(false);setTimeout(()=>{if(!busy)abortFlag=false},50);
 }
 $('liveBtn').onclick=()=>{unlock();liveOn?stopLive():startLive()};
-$('refBtn').onclick=async()=>{unlock();if(!an&&!(await startMic())){$('liveStat').textContent='Mic blocked — allow microphone access and tap again.';return}const was=liveOn;stopLive();if(busy)return;lock(true);try{await ensureCtx();await measureRef()}finally{lock(false)}if(was)startLive()};
+$('refBtn').onclick=()=>{unlock();liveRef=null;if(liveOn){stopLive();setTimeout(startLive,120)}else startLive()};
 
 /* ---------- settings UI ---------- */
 function carUI(){
