@@ -63,7 +63,7 @@ details summary{font-size:13px;color:var(--dim);margin-top:10px}
 </head>
 <body>
 <h1>Cabin <span>Tune</span></h1>
-<div class="sub">v2.8 · plays tones through the car, listens with the iPhone mic</div>
+<div class="sub">v2.9 · plays tones through the car, listens with the iPhone mic</div>
 
 <div class="card">
   <h2>Fast test</h2>
@@ -247,6 +247,8 @@ function tailDb(f,n=4096){
 let routeOK=false;
 async function waitRoute(out){
   if(routeOK)return;
+  /* only iPhone moves the sound off the car when the mic turns on; Android keeps it on Bluetooth */
+  if(!/iPhone|iPad|iPod/.test(navigator.userAgent)){routeOK=true;return}
   out('Waiting for you to switch the sound to CarPlay…');
   let done=false;$('routeBox').style.display='block';$('routeOk').onclick=()=>{unlock();done=true};
   try{while(!done){toneOn(1000);await sleep(220);toneOff();await sleep(780)}}
@@ -267,7 +269,7 @@ async function selfTest(out){
   lat=Math.min(1500,Math.max(100,lt-80));
   await sleep(lat+600);
 }
-const isPhoneMic=l=>/iphone|built-?in|internal/i.test(l);
+const isPhoneMic=l=>/iphone|built-?in|internal|speakerphone|default|bottom|top|back|front|microphone/i.test(l)&&!/bluetooth|headset|hands-?free|\bcar\b|\bbt\b|carplay|usb/i.test(l);
 function micLabel(){return stream?stream.getAudioTracks()[0].label||'Microphone':''}
 function showMic(){
   const l=micLabel(),st=$('micStat');
