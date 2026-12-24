@@ -1,0 +1,4 @@
+HELLSAND credits
+Peer-to-peer play: Trystero 0.27.0, Copyright Dan Motzenbecker, MIT License. https://github.com/dmotz/trystero
+Upscaling (EASU and RCAS) ported from AMD FidelityFX Super Resolution 1.0, Copyright (c) 2021 Advanced Micro Devices, Inc., MIT License
+Car models, scans and sounds: each one is credited inside the game.

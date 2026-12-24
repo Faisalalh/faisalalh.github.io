@@ -1,0 +1,9 @@
+aud_vent.wav (three short blow-off / bypass-vent sounds used by the driving game's car audio, mods/45_audio.js)
+
+Source recording: "Peugeot 406 Turbo (turbocharged, HKS blow-off valve) - engine and exhaust sound (YouTube kx0Tvu4 K04)"
+by nick7100 (YouTube), on Wikimedia Commons:
+https://commons.wikimedia.org/wiki/File:Peugeot_406_Turbo_(turbocharged,_HKS_blow-off_valve)_-_engine_and_exhaust_sound_(YouTube_kx0Tvu4_K04).opus
+Licence: Creative Commons Attribution 3.0 (CC BY 3.0), https://creativecommons.org/licenses/by/3.0/
+Taken from the one-shot cuts bov2.mp3, bov3.mp3 and bov4.mp3 in https://github.com/Jxstrr0/350Chev (sounds/, same licence).
+Changes: low-passed at 3, 4 and 5.2 kHz, high-passed at 220 Hz, shortened to 0.36 / 0.50 / 0.66 s, faded in and out,
+peak-normalised to -3 dBFS, joined into one 44.1 kHz mono 16-bit file.

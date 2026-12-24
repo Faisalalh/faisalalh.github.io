@@ -1,0 +1,348 @@
+{
+ "sr": 32000,
+ "source": "fs828777_wrangler_sahara_start2 (Freesound, CC0 1.0)",
+ "engine": "six-cylinder Wrangler Sahara, in-cabin recording of a cold fast idle; the running engine is slowed by 0.763 to the owner's warm idle (34.7 Hz firing)",
+ "idle_rpm": 694.0,
+ "idle_firing_hz": 34.7,
+ "start": {
+  "file": "eng_start.wav",
+  "dur": 4.613,
+  "starter_at": 0.085,
+  "catch": 0.955,
+  "crank": 0.87,
+  "crank_rpm": 247,
+  "flare_rpm": 1020,
+  "end_rpm": 789,
+  "handover": 4.063,
+  "xfade": 0.5,
+  "handover_hz": 39.307,
+  "handover_phase": 0.5053,
+  "rev_ok": 1.305
+ },
+ "idle": {
+  "file": "eng_idle.wav",
+  "rpm": 694.0,
+  "len": 7.953875,
+  "cycles": 46,
+  "firings": 276,
+  "phase0": 0.6119,
+  "xfade": 0.5187,
+  "src_s": [
+   25.362,
+   31.849
+  ],
+  "resample": [
+   0.7275,
+   0.8085
+  ],
+  "band_trim_db": [
+   [
+    -2.6,
+    5.4
+   ],
+   [
+    -3.0,
+    6.0
+   ],
+   [
+    -3.7,
+    3.0
+   ],
+   [
+    -2.1,
+    2.1
+   ],
+   [
+    -1.8,
+    2.1
+   ],
+   [
+    -1.8,
+    1.3
+   ],
+   [
+    -1.8,
+    1.0
+   ]
+  ],
+  "loop_trim_max_db": {
+   "60-120": 2.4,
+   "120-250": 2.1
+  },
+  "seam_corr_60_120": -0.145,
+  "seam_corr_bands": [
+   0.86,
+   -0.15,
+   -0.01,
+   -0.02,
+   -0.01,
+   -0.01,
+   -0.01
+  ]
+ },
+ "stop": {
+  "file": "eng_stop.wav",
+  "dur": 1.461,
+  "rpm": 663
+ },
+ "curve": [
+  [
+   0.0,
+   0
+  ],
+  [
+   0.085,
+   0
+  ],
+  [
+   0.235,
+   165
+  ],
+  [
+   0.705,
+   245
+  ],
+  [
+   0.955,
+   300
+  ],
+  [
+   1.356,
+   930
+  ],
+  [
+   1.487,
+   1020
+  ],
+  [
+   1.73,
+   1015
+  ],
+  [
+   1.926,
+   965
+  ],
+  [
+   2.123,
+   955
+  ],
+  [
+   2.319,
+   940
+  ],
+  [
+   2.516,
+   935
+  ],
+  [
+   2.713,
+   880
+  ],
+  [
+   2.909,
+   855
+  ],
+  [
+   3.106,
+   835
+  ],
+  [
+   3.302,
+   815
+  ],
+  [
+   3.499,
+   795
+  ],
+  [
+   3.696,
+   800
+  ],
+  [
+   3.892,
+   790
+  ],
+  [
+   4.089,
+   785
+  ],
+  [
+   4.613,
+   790
+  ],
+  [
+   5.063,
+   760
+  ],
+  [
+   5.663,
+   735
+  ],
+  [
+   6.413,
+   710
+  ],
+  [
+   7.163,
+   695
+  ],
+  [
+   7.613,
+   695
+  ]
+ ],
+ "curve_note": "t in s from the start of eng_start.wav, rpm = 20 x firing tone of what is played; crank from pulse spacing, the rise from two order-track points, 1.60 s on from an order track, the tail after 4.61 s is the settle to the idle loop",
+ "mix": {
+  "master": 0.8,
+  "start": 1.0,
+  "idle": 1.0,
+  "stop": 1.0,
+  "bank": 1.0,
+  "bed": 1.0,
+  "idle_in_bank": 1.585,
+  "idle_bank_phase": 0.25
+ },
+ "processing": {
+  "hum_notches_hz": [
+   56.25,
+   58.75,
+   120.0
+  ],
+  "whistle_notch_hz": [
+   4624.0
+  ],
+  "lowpass_hz": 8000.0,
+  "highpass_hz": 28.0,
+  "low_shelf": [
+   85.0,
+   -6.0
+  ],
+  "gain_db": 17.22,
+  "peak_ceiling": 0.84,
+  "idle_rms_db": -21.0,
+  "slow": 0.763,
+  "slow_ramp_s": [
+   0.905,
+   1.363
+  ],
+  "envelope_eq_db": [
+   [
+    50,
+    0.0
+   ],
+   [
+    63,
+    -0.0
+   ],
+   [
+    79,
+    0.0
+   ],
+   [
+    100,
+    1.0
+   ],
+   [
+    126,
+    1.0
+   ],
+   [
+    158,
+    -1.0
+   ],
+   [
+    200,
+    -1.9
+   ],
+   [
+    251,
+    0.5
+   ],
+   [
+    317,
+    -0.7
+   ],
+   [
+    399,
+    -2.5
+   ],
+   [
+    502,
+    0.6
+   ],
+   [
+    632,
+    6.7
+   ],
+   [
+    797,
+    6.4
+   ],
+   [
+    1003,
+    4.1
+   ],
+   [
+    1264,
+    1.8
+   ],
+   [
+    1591,
+    1.1
+   ],
+   [
+    2004,
+    -0.1
+   ],
+   [
+    2524,
+    2.6
+   ],
+   [
+    3179,
+    4.5
+   ],
+   [
+    4004,
+    2.1
+   ],
+   [
+    5043,
+    2.4
+   ],
+   [
+    6352,
+    2.4
+   ],
+   [
+    8000,
+    2.4
+   ]
+  ],
+  "starter_whine_levelled": {
+   "t": [
+    0.1,
+    1.048
+   ],
+   "hz": [
+    600.0,
+    4600.0
+   ],
+   "lines_held_to_x_floor": 1.2
+  },
+  "stop_declick": "band above 1.5 kHz held to +3 dB over its local median (5 ms frames)",
+  "idle_tick": "band above 1.5 kHz held to +6 dB over its local median (2 ms frames)",
+  "start_low_bands_to_idle_level": {
+   "from_s": 1.234,
+   "ramp_s": 0.4,
+   "below_60_hz_db": [
+    -3.0,
+    7.9
+   ],
+   "60_120_hz_db": [
+    -3.0,
+    4.7
+   ]
+  }
+ }
+}
