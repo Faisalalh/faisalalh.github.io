@@ -7794,7 +7794,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     if (st.ck !== ck) {
       st.ck = ck;
       for (i = 0; i < 4; i++) { var bn = root.getObjectByName(BN[i]); if (!bn) continue;
-        bn.traverse(function (m) { if (!m.isMesh || !m.material || !cfg.cal.test(m.material.name || '')) return;
+        bn.traverse(function (m) { if (!m.isMesh || !m.material || !(m.userData.upgM0 || cfg.cal.test(m.material.name || ''))) return;   /* once swapped, the material no longer carries the caliper's name */
           if (!m.userData.upgM0) { m.userData.upgM0 = m.material; m.userData.upgS = m.scale.clone(); m.userData.upgP = m.position.clone(); }
           m.material = cal ? mat('cal_' + cal) : m.userData.upgM0;
           var f = cal ? 1.12 : 1; m.scale.copy(m.userData.upgS).multiplyScalar(f); m.position.copy(m.userData.upgP).multiplyScalar(f > 1 ? 1.06 : 1); }); }
@@ -8022,6 +8022,313 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
   }
   V.kit = kit;
 
+
+  /* ================================================================ the mechanical upgrades that show (Dec 2026)
+     Coloured springs, dampers, reservoirs and hoses, sway bars, brake discs, tyre types, exhaust tips, front-mount
+     intercooler cores, bonnet louvres, engine-bay parts on the Jeep, roll cage, rear seats out, differential covers.
+     All positions are in the body node's own frame (x left, y up, z forward), measured from each model by
+     work/vis/*.py (orthographic depth maps and part bounds). Fitted options add nothing and hide nothing. */
+  function KY(id) { return id.charAt(0) === 't' && id.length === 6 ? 'trm' : id; }   /* the F-150 is registered at build time */
+  function LOW() { try { return !!(root.document && root.document.body.classList.contains('touch')); } catch (e) { return false; } }
+  var XM = { sp_yellow: [0xe0a90c, 0.1, 0.42], sp_red: [0xb5160f, 0.1, 0.42], sp_blue: [0x1c4fb0, 0.1, 0.42], sp_orange: [0xd2560e, 0.1, 0.42], sp_white: [0xd9dadc, 0.05, 0.45], sp_black: [0x121315, 0.15, 0.5], sp_grey: [0x6d7176, 0.25, 0.5],
+    sh_alu: [0xbfc3c8, 0.95, 0.3], sh_black: [0x17181a, 0.4, 0.42], sh_gold: [0xb98a2e, 0.9, 0.32], chrome: [0xd8dadd, 1, 0.12], hosebr: [0x7c8085, 0.75, 0.48], anod_red: [0xa3120e, 0.75, 0.34], anod_blue: [0x174a9c, 0.75, 0.34],
+    disc: [0x8f9296, 0.9, 0.34], discdk: [0x101113, 0.3, 0.7], tyre: [0x1f1f20, 0, 0.84], tyrewall: [0x161617, 0, 0.8], ss: [0xc9ccd0, 1, 0.16], ssdk: [0x0b0b0c, 0.2, 0.9], burnt: [0x5d5f8e, 1, 0.24], burnt2: [0xa7834f, 1, 0.26],
+    fins: [0x8b9095, 0.85, 0.5], findk: [0x2b2d30, 0.6, 0.65], core: [0xc3c7cb, 0.92, 0.34], cage: [0xc9ccd0, 0.25, 0.42], cagedk: [0x1b1c1f, 0.3, 0.5], pad: [0x0e0e0f, 0, 0.95], filt: [0xa81712, 0, 0.8], heat: [0xb7b09c, 0, 0.95], rubberx: [0x101011, 0, 0.8], cover: [0xaeb2b6, 0.85, 0.42], louv: [0x45484c, 0.55, 0.38], strap: [0xc01810, 0, 0.85], plas: [0x151618, 0, 0.6] };
+  function xm(k) { var q = 'x_' + k; if (MAT[q]) return MAT[q]; var c = XM[k], m = new T.Mat(); m.color.setHex(c[0]); m.metalness = c[1]; m.roughness = c[2]; m.side = 2; m.name = 'upgx_' + k; MAT[q] = m; return m; }
+  var FINE = /shockeye|springseat|resclamp|swayhole|swaybush|swayend|linkend|diffbolt|bypass|brace_foot|cage_foot|airbox_clip|hoodvent$|shockrod|exh_in|ic_back|sc_belt/;   /* not drawn on phones */
+  function pmesh(g, b, k, name, flat) { if (LOW() && FINE.test(name)) return null; var m = xm(k); if (flat) { var fk = 'x_' + k + '_f'; if (!MAT[fk]) { MAT[fk] = m.clone(); MAT[fk].flatShading = true; MAT[fk].name = 'upgx_' + k + '_f'; } m = MAT[fk]; } var o = mesh(b, m, name); if (o) g.add(o); return o; }
+  function mix3(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  function mir(p, s) { return [p[0] * s, p[1], p[2]]; }
+  /* a tube of varying radius along the straight line A -> B: stations [[t 0..1, r]...] (repeat a station for a sharp step) */
+  function rod(b, A, C, st, n) {
+    var d = nrm(sub(C, A)), u = nrm(crs(d, Math.abs(d[1]) > 0.8 ? [1, 0, 0] : [0, 1, 0])), w = crs(d, u), i, k, prev = -1;
+    st.forEach(function (s) { var P = mix3(A, C, s[0]), base = b.p.length / 3; for (k = 0; k < n; k++) { var a = k / n * Math.PI * 2, c = Math.cos(a) * s[1], q = Math.sin(a) * s[1]; b.v(P[0] + u[0] * c + w[0] * q, P[1] + u[1] * c + w[1] * q, P[2] + u[2] * c + w[2] * q); }
+      if (prev >= 0 && !s[2]) for (k = 0; k < n; k++) b.quad(prev + k, prev + (k + 1) % n, base + (k + 1) % n, base + k); prev = base; });
+  }
+  function helix(b, A, C, R, wr, turns, lo) {
+    var d = nrm(sub(C, A)), u = nrm(crs(d, [0, 0, 1])), w = crs(d, u), per = lo ? 6 : 11, sides = lo ? 3 : 6, N = Math.round(turns * per), pa = [], i;
+    for (i = 0; i <= N; i++) { var t = i / N, a = t * turns * Math.PI * 2, e = t * turns < 0.8 ? t * turns / 0.8 : (1 - t) * turns < 0.8 ? (1 - t) * turns / 0.8 : 1, P = mix3(A, C, t < 0.5 ? t : t), c = Math.cos(a) * R, s = Math.sin(a) * R; if (!e && !i) P = A;
+      pa.push([P[0] + u[0] * c + w[0] * s, P[1] + u[1] * c + w[1] * s, P[2] + u[2] * c + w[2] * s]); }
+    var pr = []; for (i = 0; i < sides; i++) { var q = i / sides * Math.PI * 2; pr.push([Math.cos(q) * wr, Math.sin(q) * wr]); }
+    sweep(b, pa, pr, { up: d });
+  }
+  /* rounded box: chamfered edges, flat shaded */
+  function rbox(b, c, s, ch) {
+    var h = [s[0] / 2, s[1] / 2, s[2] / 2], k = ch, L = [[h[1], h[2] - k], [h[1] - k, h[2]], [-h[1] + k, h[2]], [-h[1], h[2] - k], [-h[1], -h[2] + k], [-h[1] + k, -h[2]], [h[1] - k, -h[2]], [h[1], -h[2] + k]], base = b.p.length / 3, i, j;
+    [[-h[0], 1], [-h[0] + k, 0], [h[0] - k, 0], [h[0], 1]].forEach(function (x) { L.forEach(function (p) { var f = x[1] ? k : 0; b.v(c[0] + x[0], c[1] + p[0] - Math.sign(p[0]) * f, c[2] + p[1] - Math.sign(p[1]) * f); }); });
+    for (i = 0; i < 3; i++) for (j = 0; j < 8; j++) b.quad(base + i * 8 + j, base + i * 8 + (j + 1) % 8, base + (i + 1) * 8 + (j + 1) % 8, base + (i + 1) * 8 + j);
+    for (j = 1; j < 7; j++) { b.tri(base, base + j + 1, base + j); b.tri(base + 24, base + 24 + j, base + 24 + j + 1); }
+  }
+
+  /* ---------------------------------------------------------------- parts out: hide the triangles of a model inside boxes */
+  function cut(root2, body, st, list) {
+    var key = JSON.stringify(list.map(function (c) { return [String(c.mat || ''), c.box]; })); if (st.cutk === key) return; st.cutk = key;
+    if (st.cutM) st.cutM.forEach(function (m) { if (m.userData.upgG0) { if (m.geometry !== m.userData.upgG0) m.geometry.dispose(); m.geometry = m.userData.upgG0; m.userData.upgG0 = null; } }); st.cutM = [];
+    if (!list.length) return;
+    root2.updateMatrixWorld(true); var inv = new T.M4().copy(body.matrixWorld).invert(), v = new T.V3(), M = new T.M4();
+    root2.traverse(function (m) {
+      if (!m.isMesh || m.isSkinnedMesh || !m.geometry || !m.geometry.index || Array.isArray(m.material) || /^upg/.test(m.name) || m.userData.upgG0) return; var nm = (m.material && m.material.name) || '';
+      for (var q = m.parent; q && q !== root2; q = q.parent) if (/^(wheel|brake|steer|upg_)/.test(q.name || '')) return;
+      var L = list.filter(function (c) { return !c.mat || c.mat.test(nm); }); if (!L.length) return;
+      var g = m.geometry, P = g.attributes.position, I = g.index.array, n = P.count, F = new Uint8Array(n), any = 0, i, k; M.multiplyMatrices(inv, m.matrixWorld);
+      for (i = 0; i < n; i++) { v.fromBufferAttribute(P, i).applyMatrix4(M); for (k = 0; k < L.length; k++) { var B2 = L[k].box, ax = L[k].side ? v.x : Math.abs(v.x); if (ax >= B2[0] && ax <= B2[1] && v.y >= B2[2] && v.y <= B2[3] && v.z >= B2[4] && v.z <= B2[5]) { F[i] |= 1 << k; any = 1; } } }
+      if (!any) return; var out = new I.constructor(I.length), o = 0; for (i = 0; i < I.length; i += 3) { if (F[I[i]] & F[I[i + 1]] & F[I[i + 2]]) continue; out[o++] = I[i]; out[o++] = I[i + 1]; out[o++] = I[i + 2]; }
+      if (o === I.length) return; var g2 = g.clone(); g2.setIndex(new T.Attr(out.slice(0, o), 1)); m.userData.upgG0 = g; m.geometry = g2; st.cutM.push(m);
+    });
+  }
+
+  /* ---------------------------------------------------------------- measured mounting points (left side; the right is its mirror)
+     coil: B bottom, T top, r; shock: B lower eye, T upper eye; old: bounds of the model's own spring / damper, taken out */
+  var SU = {
+    a220: { f: { coil: { B: [0.603, 0.5, 1.352], T: [0.597, 0.7, 1.34], r: 0.038 }, shock: { B: [0.622, 0.25, 1.365], T: [0.597, 0.715, 1.339] } }, r: { coil: { B: [0.606, 0.44, -1.375], T: [0.604, 0.66, -1.385], r: 0.038 }, shock: { B: [0.62, 0.25, -1.365], T: [0.604, 0.69, -1.387] } } },
+    rav4: { f: { coil: { B: [0.621, 0.54, 1.32], T: [0.604, 0.81, 1.291], r: 0.05 }, shock: { B: [0.632, 0.3, 1.339], T: [0.603, 0.829, 1.29] }, old: [0.539, 0.683, 0.34, 0.836, 1.229, 1.379] }, r: { coil: { B: [0.572, 0.42, -1.325], T: [0.57, 0.68, -1.33], r: 0.052 }, shock: { B: [0.573, 0.29, -1.324], T: [0.57, 0.7, -1.33] }, old: [0.514, 0.627, 0.285, 0.529, -1.382, -1.264] } },
+    t2: { f: { coil: { B: [0.594, 0.58, 1.393], T: [0.586, 0.85, 1.381], r: 0.055 }, shock: { B: [0.6, 0.4, 1.4], T: [0.585, 0.87, 1.38] }, old: [0.548, 0.637, 0.42, 0.874, 1.345, 1.435] }, r: { coil: { B: [0.594, 0.58, -1.407], T: [0.586, 0.85, -1.419], r: 0.055 }, shock: { B: [0.6, 0.4, -1.4], T: [0.585, 0.87, -1.42] }, old: [0.548, 0.637, 0.42, 0.874, -1.455, -1.365] } },
+    raptor: { f: { coil: { B: [0.594, 0.515, 1.745], T: [0.51, 0.75, 1.715], r: 0.058 }, shock: { B: [0.641, 0.384, 1.762], T: [0.498, 0.782, 1.711] }, old: [0.461, 0.673, 0.371, 0.796, 1.673, 1.795] }, r: { coil: { B: [0.602, 0.39, -1.826], T: [0.6, 0.6, -1.82], r: 0.078 }, shock: { B: [0.638, 0.313, -1.636], T: [0.614, 0.71, -1.391] }, old: [0.564, 0.688, 0.286, 0.749, -1.679, -1.348], old2: [0.5, 0.7, 0.385, 0.6, -1.92, -1.735] } },
+    trm: { f: { coil: { B: [0.653, 0.566, 1.918], T: [0.56, 0.824, 1.886], r: 0.062 }, shock: { B: [0.705, 0.422, 1.936], T: [0.547, 0.86, 1.881] }, old: [0.507, 0.739, 0.408, 0.875, 1.838, 1.972] }, r: { coil: { B: [0.661, 0.43, -2.006], T: [0.66, 0.66, -2.0], r: 0.085 }, shock: { B: [0.701, 0.344, -1.798], T: [0.674, 0.78, -1.528] }, old: [0.619, 0.756, 0.315, 0.823, -1.845, -1.494], old2: [0.56, 0.763, 0.428, 0.649, -2.103, -1.91] } },
+    lc79: { f: { coil: { B: [0.5, 0.466, 1.61], T: [0.5, 0.832, 1.61], r: 0.066 }, shock: { B: [0.57, 0.388, 1.46], T: [0.54, 0.9, 1.43] }, old: [0.425, 0.574, 0.458, 0.84, 1.536, 1.684], old2: [0.52, 0.602, 0.35, 0.905, 1.41, 1.495] }, r: { shock: { B: [0.46, 0.378, -1.49], T: [0.36, 0.76, -1.37] }, old: [0.34, 0.492, 0.345, 0.775, -1.525, -1.352] } },
+    fj: { f: { coil: { B: [0.552, 0.455, 1.325], T: [0.486, 0.782, 1.325], r: 0.058 }, shock: { B: [0.57, 0.36, 1.325], T: [0.475, 0.84, 1.325] }, old: [0.42, 0.615, 0.33, 0.845, 1.259, 1.391] }, r: { coil: { B: [0.47, 0.45, -1.315], T: [0.47, 0.762, -1.315], r: 0.06 }, shock: { B: [0.52, 0.37, -1.465], T: [0.44, 0.82, -1.525] }, old: [0.4, 0.54, 0.44, 0.771, -1.385, -1.245], old2: [0.42, 0.552, 0.335, 0.83, -1.545, -1.435] } },
+    y60: { f: { coil: { B: [0.47, 0.47, 1.495], T: [0.47, 0.862, 1.495], r: 0.066 }, shock: { B: [0.56, 0.445, 1.361], T: [0.56, 0.83, 1.418] }, old: [0.392, 0.548, 0.46, 0.872, 1.417, 1.573], old2: [0.527, 0.593, 0.436, 0.9, 1.327, 1.45] }, r: { coil: { B: [0.47, 0.47, -1.475], T: [0.47, 0.862, -1.475], r: 0.066 }, shock: { B: [0.56, 0.445, -1.361], T: [0.56, 0.83, -1.418] }, old: [0.392, 0.548, 0.46, 0.872, -1.553, -1.397], old2: [0.527, 0.593, 0.436, 0.9, -1.45, -1.327] } },
+    d110: { f: { coil: { B: [0.47, 0.477, 1.397], T: [0.47, 0.8, 1.397], r: 0.064 }, shock: { B: [0.47, 0.45, 1.397], T: [0.47, 0.84, 1.397] }, old: [0.394, 0.546, 0.467, 0.809, 1.321, 1.473] }, r: { coil: { B: [0.47, 0.477, -1.397], T: [0.47, 0.8, -1.397], r: 0.064 }, shock: { B: [0.57, 0.442, -1.477], T: [0.5, 0.74, -1.277] }, old: [0.394, 0.546, 0.467, 0.809, -1.473, -1.321], old2: [0.471, 0.598, 0.425, 0.757, -1.502, -1.253] } },
+    gw: { f: { coil: { B: [0.565, 0.445, 1.445], T: [0.519, 0.8, 1.445], r: 0.056 }, shock: { B: [0.58, 0.31, 1.445], T: [0.52, 0.82, 1.445] }, old: [0.457, 0.626, 0.305, 0.809, 1.379, 1.511] }, r: { coil: { B: [0.48, 0.478, -1.445], T: [0.48, 0.792, -1.445], r: 0.062 }, shock: { B: [0.6, 0.377, -1.545], T: [0.52, 0.8, -1.565] }, old: [0.408, 0.552, 0.469, 0.8, -1.518, -1.372], old2: [0.492, 0.628, 0.371, 0.807, -1.593, -1.517] } },
+    jk: { f: { shock: { B: [0.571, 0.39, 1.188], T: [0.499, 0.99, 1.142] } }, r: { shock: { B: [0.597, 0.368, -1.187], T: [0.538, 0.852, -1.007] } } }
+  };
+  /* kit looks: spring colour, damper body, coil-over collars, reservoir with hose (radius), bypass tubes, wire size */
+  function suspLook(id, p) {
+    var s = p.susp;
+    if (id === 'jk') { var dm = p.damp || 'mono';
+      return { spm: s === 'l0' ? 'sp_black' : s === 'l25' ? 'sp_grey' : s === 'l6' ? 'sp_red' : dm === 'coil' ? 'sp_blue' : null, shm: dm === 'stock' ? 'sh_black' : dm === 'res' || dm === 'coil' ? 'sh_alu' : null, armm: s === 'l6' ? 'sp_grey' : null, res: dm === 'res' ? 0.03 : dm === 'coil' ? 0.034 : 0, cap: dm === 'coil' ? 'anod_blue' : 'anod_red', only: 1 }; }
+    if (id === 'a220' || id === 'rav4') return { lower: { sp: 'sp_yellow', sh: 'sh_black', w: 0.0062, turns: 4.5 }, street: { sp: 'sp_blue', sh: 'sh_alu', co: 1, w: 0.0062, turns: 5, cap: 'anod_blue' }, race: { sp: 'sp_orange', sh: 'sh_gold', co: 1, w: 0.0068, turns: 5, res: 0.021, cap: 'anod_red' }, rally: { sp: 'sp_white', sh: 'sh_alu', co: 1, w: 0.0066, turns: 6, res: 0.024, cap: 'anod_red', fat: 1.2 } }[s] || null;
+    if (s === 'street') return { sp: 'sp_yellow', sh: 'sh_black', w: 0.0085, turns: 5 };
+    if (s === 'lift') return { sp: 'sp_blue', sh: 'sh_alu', w: 0.0082, turns: 7 };
+    if (s === 'trail') return { sp: 'sp_red', sh: 'sh_alu', w: 0.0085, turns: 7, res: 0.03, cap: 'anod_red', fat: 1.2 };
+    if (s === 'race') return { sp: 'sp_white', sh: 'sh_alu', w: 0.0085, turns: 7, res: 0.034, cap: 'anod_blue', fat: 1.35, by: 1 };
+    return null;
+  }
+  function suspension(g, id, K, d, cuts) {
+    var U0 = SU[K], lk = suspLook(id, d.parts), lo = LOW(); if (!U0 || !lk) return; if (lk.only && !lk.res) return;
+    ['f', 'r'].forEach(function (ax) { var A = U0[ax]; if (!A) return; if (!lk.only) [A.old, A.old2].forEach(function (o) { if (o) cuts.push({ box: o }); });
+      [1, -1].forEach(function (sx) {
+        var nm = '_' + ax + (sx > 0 ? 'l' : 'r'), b, S2 = A.shock, B0 = mir(S2.B, sx), T0 = mir(S2.T, sx), len = Math.sqrt(Math.pow(S2.T[0] - S2.B[0], 2) + Math.pow(S2.T[1] - S2.B[1], 2) + Math.pow(S2.T[2] - S2.B[2], 2)), R = 0.0255 * (lk.fat || 1), n = lo ? 6 : 12;
+        if (id === 'a220') R *= 0.85;
+        if (!lk.only) {
+          b = new B(); rod(b, B0, T0, [[0.03, 0.001], [0.03, R * 0.62], [0.09, R * 0.7], [0.11, R], [0.585, R], [0.6, R * 0.9], [0.615, R * 0.62], [0.615, 0.004]], n); pmesh(g, b, lk.sh, 'upg_shock' + nm);
+          b = new B(); rod(b, B0, T0, [[0.6, 0.0085], [0.985, 0.0085]], lo ? 6 : 10); pmesh(g, b, 'chrome', 'upg_shockrod' + nm);
+          b = new B(); [B0, T0].forEach(function (P) { rod(b, [P[0] - 0.021, P[1], P[2]], [P[0] + 0.021, P[1], P[2]], [[0, 0.001], [0, 0.017], [1, 0.017], [1, 0.001]], lo ? 8 : 9); }); rod(b, B0, T0, [[0.94, 0.001], [0.94, R * 0.9], [0.965, R * 0.9], [0.965, 0.001]], n); pmesh(g, b, 'rubberx', 'upg_shockeye' + nm);
+          if (lk.by && !lo) { b = new B(); [0, 1, 2].forEach(function (i) { var a = -0.9 + i * 0.9, ox = sx * Math.cos(a) * (R + 0.008), oz = Math.sin(a) * (R + 0.008), P = mix3(B0, T0, 0.17 + i * 0.03), Q = mix3(B0, T0, 0.55 - i * 0.05), m0 = [P[0] + ox, P[1], P[2] + oz], m1 = [Q[0] + ox, Q[1], Q[2] + oz]; tube(b, [P, m0, mix3(m0, m1, 0.5), m1, Q], 0.0075, 8, false); }); pmesh(g, b, 'ss', 'upg_bypass' + nm); }
+          var c = A.coil; if (c) { b = new B(); var t2 = lk.co || /^(raptor|trm)$/.test(K) ? lk.turns : lk.turns; helix(b, mir(c.B, sx), mir(c.T, sx), c.r, lk.w * (c.r > 0.07 ? 1.25 : 1), t2, lo); pmesh(g, b, lk.sp, 'upg_spring' + nm);
+            b = new B(); var dv = nrm(sub(c.T, c.B)), e0 = mir(c.B, sx), e1 = mir(c.T, sx), o = lk.w + 0.002; [[e0, -1], [e1, 1]].forEach(function (q) { var P = [q[0][0] + sx * dv[0] * o * q[1], q[0][1] + dv[1] * o * q[1], q[0][2] + dv[2] * o * q[1]], Q = [P[0] + sx * dv[0] * 0.007 * q[1], P[1] + dv[1] * 0.007 * q[1], P[2] + dv[2] * 0.007 * q[1]]; rod(b, P, Q, [[0, 0.012], [0, c.r + lk.w], [1, c.r + lk.w], [1, 0.012]], lo ? 10 : 16); });
+            pmesh(g, b, lk.co ? lk.cap : 'sp_black', 'upg_springseat' + nm); }
+        }
+        if (lk.res) { /* reservoir: upright on the frame just behind (front) or ahead of (rear) the damper, clear of the steered tyre; braided hose to the damper head */
+          var X = RESP[K] && RESP[K][ax], s2 = 1, dz = A.shock.T[2] > 0 ? -1 : 1, cx = X ? X[0] : A.shock.T[0] - 0.012, cz = X ? X[2] : A.shock.T[2] + dz * (0.055 + lk.res), yT = X ? X[1] : A.shock.T[1] - 0.06, hh = X && X[3] || (id === 'a220' ? 0.15 : 0.19), C0 = [sx * cx, yT - hh, cz], C1 = [sx * cx, yT, cz], r = lk.res;
+          b = new B(); rod(b, C0, C1, [[0.06, r * 0.98], [0.94, r * 0.98]], n); pmesh(g, b, 'sh_alu', 'upg_res' + nm);
+          b = new B(); rod(b, C0, C1, lo ? [[0, 0.001], [0, r], [0.07, r], [0.93, r, 1], [1, r], [1, 0.001]] : [[0, 0.001], [0, r * 0.85], [0.02, r], [0.07, r], [0.07, 0.01], [0.93, 0.01, 1], [0.93, r], [0.98, r], [1, r * 0.85], [1, 0.001]], n); pmesh(g, b, lk.cap, 'upg_rescap' + nm);
+          b = new B(); [0.28, 0.72].forEach(function (t) { var P = mix3(C0, C1, t), Q = mix3(C0, C1, t + 0.045); rod(b, P, Q, [[0, r], [0, r + 0.004], [1, r + 0.004], [1, r]], lo ? 6 : 12); }); box(b, [sx * (cx - r - 0.008), yT - hh / 2, cz], [0.022, hh * 0.62, 0.03]); pmesh(g, b, 'sh_black', 'upg_resclamp' + nm);
+          var H = mix3(B0, T0, 0.955); b = new B(); tube(b, smooth([[sx * cx, yT - 0.004, cz], [sx * cx, yT + 0.03, cz + (H[2] - cz) * 0.12], [(sx * cx + H[0]) / 2, Math.max(yT + 0.045, H[1] + 0.005), (cz + H[2]) / 2], [H[0], H[1], H[2] + (cz - H[2]) * 0.18], H], lo ? 1 : 5), 0.0062, lo ? 3 : 6, !lo); pmesh(g, b, 'hosebr', 'upg_reshose' + nm);
+        }
+      }); });
+  }
+  var RESP = { jk: { f: [0.5, 0.875, 1.425, 0.175], r: [0.603, 0.635, -0.93, 0.16] } };
+  /* sway bars: [bar z, y, half width, arm end z, arm end y, link end y] */
+  var SB = { raptor: { f: [1.98, 0.56, 0.5, 1.74, 0.55, 0.42], r: [-1.42, 0.56, 0.45, -1.66, 0.55, 0.44] }, trm: { f: [2.17, 0.62, 0.55, 1.91, 0.6, 0.46], r: [-1.56, 0.61, 0.49, -1.82, 0.6, 0.48] }, lc79: { f: [1.86, 0.6, 0.4, 1.62, 0.62, 0.46], r: [-1.36, 0.6, 0.34, -1.58, 0.62, 0.46] }, fj: { f: [1.6, 0.52, 0.5, 1.36, 0.52, 0.4], r: [-1.1, 0.56, 0.38, -1.33, 0.57, 0.45] },
+    y60: { f: [1.75, 0.6, 0.38, 1.51, 0.62, 0.46], r: [-1.22, 0.6, 0.36, -1.46, 0.62, 0.46] }, d110: { f: [1.67, 0.6, 0.38, 1.42, 0.62, 0.46], r: [-1.16, 0.6, 0.38, -1.4, 0.62, 0.46] }, gw: { f: [1.68, 0.5, 0.5, 1.45, 0.5, 0.38], r: [-1.2, 0.56, 0.36, -1.44, 0.57, 0.46] } };
+  var LINK = { a220: { f: [0.61, 0.24, 0.48, 1.42], r: [0.612, 0.24, 0.44, -1.32] }, rav4: { f: [0.625, 0.3, 0.55, 1.4], r: [0.6, 0.3, 0.5, -1.26] }, t2: { f: [0.61, 0.34, 0.6, 1.47], r: [0.61, 0.34, 0.6, -1.33] } };
+  function swaybars(g, id, K, p) {
+    var a = p.arb, lo = LOW(); if (!a || a === 'stock') return; var hd = a === 'race' || a === 'hd', b, L = LINK[K], Q = SB[K];
+    if (L) { ['f', 'r'].forEach(function (ax) { [1, -1].forEach(function (sx) { var q = L[ax], x = sx * q[0], P = [x, q[1], q[3]], E = [x, q[2], q[3] + 0.01], nm = '_' + ax + (sx > 0 ? 'l' : 'r');
+        b = new B(); rod(b, P, E, [[0, 0.0065], [1, 0.0065]], 8); pmesh(g, b, a === 'sport' ? 'sp_red' : 'ss', 'upg_link' + nm);
+        b = new B(); [P, E].forEach(function (e) { rod(b, [e[0] - 0.011, e[1], e[2]], [e[0] + 0.011, e[1], e[2]], [[0, 0.001], [0, 0.012], [1, 0.012], [1, 0.001]], 10); }); pmesh(g, b, hd ? 'anod_red' : 'sh_black', 'upg_linkend' + nm); }); }); return; }
+    if (id === 'jk') { /* the Jeep's own bar moves with the axle rig: new bushings and collars on its frame mounts, and quick-release pins */
+      b = new B(); var c = new B(); [1, -1].forEach(function (sx) { if (hd) { rod(b, [sx * 0.3, 0.685, 1.6], [sx * 0.345, 0.685, 1.6], [[0, 0.013], [0, 0.029], [1, 0.029], [1, 0.013]], 16); rod(b, [sx * 0.405, 0.685, 1.6], [sx * 0.425, 0.685, 1.6], [[0, 0.013], [0, 0.027], [1, 0.027], [1, 0.013]], 16); }
+        else { rod(b, [sx * 0.58, 0.665, 1.375], [sx * 0.62, 0.665, 1.375], [[0, 0.001], [0, 0.012], [0.5, 0.012], [0.5, 0.019], [1, 0.019], [1, 0.001]], 14); } });
+      if (hd) { rod(c, [-0.46, 0.685, 1.6], [0.46, 0.685, 1.6], [[0, 0.001], [0, 0.0185], [1, 0.0185], [1, 0.001]], 14); pmesh(g, c, 'sp_red', 'upg_swaybar'); } pmesh(g, b, hd ? 'sh_alu' : 'anod_red', 'upg_swaycollar'); return; }
+    if (!Q) return;
+    (hd ? ['f', 'r'] : ['f']).forEach(function (ax) { var q = Q[ax], dz = Math.sign(q[3] - q[0]), br = hd ? 0.0165 : 0.0125, n = lo ? 6 : 12; b = new B();
+      if (hd) { rod(b, [-q[2], q[1], q[0]], [q[2], q[1], q[0]], [[0, 0.001], [0, br], [1, br], [1, 0.001]], n); pmesh(g, b, 'sp_red', 'upg_swaybar_' + ax);
+        b = new B(); [1, -1].forEach(function (sx) { var x = sx * (q[2] - 0.012), zc = (q[0] + q[3]) / 2; var P0 = [x, q[1], q[0] - dz * 0.02], P1 = [x, q[4], q[3] + dz * 0.045]; sweep(b, [P0, mix3(P0, P1, 0.5), P1], [[-0.006, -0.017], [0.006, -0.017], [0.006, 0.017], [-0.006, 0.017]], {}); }); pmesh(g, b, 'sh_alu', 'upg_swayarm_' + ax, 1);
+        b = new B(); [1, -1].forEach(function (sx) { [0, 0.03, 0.06].forEach(function (o) { var z = q[3] - dz * o + dz * 0.02, x = sx * (q[2] - 0.005); rod(b, [x, q[4], z], [x + sx * 0.002, q[4], z], [[0, 0.0065], [1, 0.0065], [1, 0.0001]], 8); }); }); pmesh(g, b, 'ssdk', 'upg_swayhole_' + ax); }
+      else { tube(b, smooth([[-q[2], q[4], q[3]], [-q[2], q[1], q[0] - (q[0] - q[3]) * 0.15], [-q[2] + 0.05, q[1], q[0]], [0, q[1], q[0]], [q[2] - 0.05, q[1], q[0]], [q[2], q[1], q[0] - (q[0] - q[3]) * 0.15], [q[2], q[4], q[3]]], 4), br, n); pmesh(g, b, 'sh_black', 'upg_swaybar_' + ax); }
+      b = new B(); var e = new B(), bs = new B(); [1, -1].forEach(function (sx) { var x = sx * (q[2] + (hd ? 0.012 : 0.018)), P = [x, q[4], q[3]], E = hd ? [x, q[5], q[3]] : [x, q[4] - 0.03, q[3] - dz * 0.13]; /* disconnected: the link swings up against the bar's arm on a stowage pin */
+        rod(b, P, E, [[0, 0.0085], [1, 0.0085]], 8); [P, E].forEach(function (u) { rod(e, [u[0] - 0.015, u[1], u[2]], [u[0] + 0.015, u[1], u[2]], [[0, 0.001], [0, 0.016], [1, 0.016], [1, 0.001]], 10); }); if (!hd) rod(e, [x, q[5], q[3]], [x + sx * 0.03, q[5], q[3]], [[0, 0.008], [0.6, 0.008], [0.6, 0.015], [1, 0.015], [1, 0.001]], 10);
+        rod(bs, [sx * (q[2] * 0.62) - 0.022, q[1], q[0]], [sx * (q[2] * 0.62) + 0.022, q[1], q[0]], [[0, br], [0, br + 0.014], [1, br + 0.014], [1, br]], 12); box(bs, [sx * q[2] * 0.62, q[1] + 0.035, q[0]], [0.04, 0.04, 0.03]); });
+      pmesh(g, b, 'ss', 'upg_swaylink_' + ax); pmesh(g, e, 'anod_red', 'upg_swayend_' + ax); pmesh(g, bs, 'sh_black', 'upg_swaybush_' + ax); });
+  }
+
+  /* ---------------------------------------------------------------- exhaust tips: [x, y, z of the outlet, direction, stock radius] */
+  var EX = { a220: { t: [[0.492, 0.306, -2.252], [0.578, 0.306, -2.236]], mir: 1, r: 0.034 }, raptor: { t: [[0.668, 0.53, -2.785]], mir: 1, r: 0.056 }, trm: { t: [[0.736, 0.562, -3.05]], mir: 1, r: 0.06 }, rav4: { t: [[0.573, 0.31, -2.2]], mir: 1, r: 0.038 }, t2: { t: [[-0.7, 0.375, -2.13]], r: 0.036, down: 0.07 },
+    fj: { t: [[0.612, 0.405, -2.215]], r: 0.036 }, y60: { t: [[0.612, 0.385, -2.41]], r: 0.036 }, d110: { t: [[0.595, 0.472, -2.345]], r: 0.034 }, lc79: { t: [[-0.895, 0.497, -2.258]], r: 0.035, dir: [-1, -0.08, -0.25] }, gw: { t: [[1.0, 0.362, -0.785], [1.0, 0.362, -0.675]], mir: 1, r: 0.034, dir: [1, -0.03, 0] }, jk: { t: [[-0.52, 0.56, -2.0]], r: 0.034 } };
+  function exhaust(g, K, p) {
+    var e = p.exhaust, E = EX[K], lo = LOW(); if (!E || !e || e === 'stock') return; var race = e === 'race', R = E.r * (race ? 1.3 : 1.14), n = lo ? 9 : 22, o = new B(), r2 = new B(), i = new B();
+    var LT = []; E.t.forEach(function (t) { LT.push([t, 1]); if (E.mir) LT.push([t, -1]); });
+    if (K === 'a220') R = race ? 0.041 : 0.036;
+    LT.forEach(function (q) { var P = mir(q[0], q[1]), d = nrm(E.dir ? mir(E.dir, q[1]) : [0, -(E.down || 0.02), -1]), L = E.dir ? 0.1 : 0.17, out = race ? 0.035 : 0.022, at = function (s) { return [P[0] + d[0] * s, P[1] + d[1] * s, P[2] + d[2] * s]; };
+      var A = at(out - L), C = at(out);
+      rod(o, A, C, [[0, R * 0.72], [0.2, R * 0.8], [0.34, R], [race ? 0.72 : 0.95, R]].concat(race ? [] : [[0.985, R * 1.02], [1, R * 0.98], [0.985, R * 0.9], [0.55, R * 0.88]]), n);
+      if (race) rod(r2, A, C, [[0.72, R], [0.96, R], [0.99, R * 1.015], [1, R * 0.985], [0.99, R * 0.93], [0.6, R * 0.91]], n);
+      rod(i, A, C, [[0.93, R * (race ? 0.91 : 0.885)], [0.5, R * (race ? 0.9 : 0.87)], [0.5, 0.001]], n);
+      if (race) rod(r2, A, C, [[0.9, R * 0.74], [0.9, R * 0.78], [0.55, R * 0.78]], n); /* double wall */
+      box(o, [A[0] + d[0] * L * 0.3, A[1] + R * 0.8 + 0.012, A[2] + d[2] * L * 0.3], [0.014, 0.03, 0.014]); });
+    pmesh(g, o, race ? 'burnt2' : 'ss', 'upg_exh'); if (race) pmesh(g, r2, 'burnt', 'upg_exh_tip'); pmesh(g, i, 'ssdk', 'upg_exh_in');
+  }
+
+  /* ---------------------------------------------------------------- front-mount intercooler: {sport, race: [half width, y0, y1]}, z back .. z front of the free space behind the opening */
+  var IC = { a220: { z: [2.03, 2.085], sport: [0.32, 0.222, 0.322], race: [0.47, 0.212, 0.35] }, raptor: { z: [2.3, 2.37], sport: [0.37, 0.88, 1.0], race: [0.45, 0.86, 1.13] }, trm: { z: [2.525, 2.6], sport: [0.4, 0.94, 1.07], race: [0.5, 0.93, 1.21] }, t2: { z: [2.255, 2.3], sport: [0.36, 0.522, 0.628], race: [0.425, 0.518, 0.632], hide: /^t2_mesh$/ },
+    lc79: { z: [2.145, 2.205], sport: [0.36, 0.84, 0.94], race: [0.4, 0.835, 1.06] }, d110: { z: [1.908, 1.94], sport: [0.36, 0.85, 0.95], race: [0.4, 0.84, 1.09] }, gw: { z: [2.206, 2.24], sport: [0.27, 0.54, 0.635], race: [0.34, 0.522, 0.65] } };
+  function intercooler(g, K, p) {
+    var I = IC[K], k = p.ic, lo = LOW(); if (!I || !k || k === 'stock') return; var q = I[k], w = q[0], y0 = q[1], y1 = q[2], zb = I.z[0], zf = k === 'race' ? I.z[1] : I.z[1] - (I.z[1] - I.z[0]) * 0.2, h = y1 - y0, n = Math.max(lo ? 3 : 4, Math.round(h / (lo ? 0.036 : 0.0185))), b = new B(), i, tw = w - 0.045, dz = zf - zb;
+    for (i = 0; i <= n; i++) (lo ? box : rbox)(b, [0, y0 + h * i / n, (zb + zf) / 2], [2 * tw, 0.0058, dz], lo ? 0 : 0.0022); pmesh(g, b, 'core', 'upg_ic', 1);
+    b = new B(); box(b, [0, (y0 + y1) / 2, zb + dz * 0.3], [2 * tw, h, 0.004]); pmesh(g, b, 'findk', 'upg_ic_back');
+    b = new B(); var N = lo ? 1 : 56; for (i = 0; i < n; i++) { var ya = y0 + h * i / n + 0.003, yb = y0 + h * (i + 1) / n - 0.003, c0 = b.p.length / 3; for (var j = 0; j <= N; j++) { var x = -tw + 2 * tw * j / N; b.v(x, j & 1 || lo ? ya : yb, zf - 0.005); b.v(x, lo ? yb : j & 1 ? ya : yb, zf - (lo ? 0.005 : dz * 0.6)); } for (j = 0; j < N; j++) b.quad(c0 + j * 2, c0 + j * 2 + 2, c0 + j * 2 + 3, c0 + j * 2 + 1); } pmesh(g, b, 'fins', 'upg_ic_fin', 1);
+    b = new B(); [1, -1].forEach(function (sx) { rbox(b, [sx * (w - 0.0225), (y0 + y1) / 2, (zb + zf) / 2], [0.047, h + 0.012, dz + 0.004], 0.012); }); pmesh(g, b, 'sh_alu', 'upg_ic_tank');
+  }
+
+  /* ---------------------------------------------------------------- vented bonnet panels with a big turbo or bolt-on boost: laid on the measured bonnet surface */
+  var HOOD = {"a220":{"z":[1.33,1.67],"x":[0.205,0.375],"h":[[0.9633,0.9625,0.9643,0.9659,0.9598,0.9546],[0.9582,0.9574,0.9598,0.9618,0.9548,0.9491],[0.9521,0.9516,0.9543,0.9566,0.9486,0.9425],[0.9465,0.9463,0.9494,0.9519,0.9431,0.9366],[0.9398,0.9397,0.9431,0.9454,0.9362,0.9296],[0.9337,0.9337,0.9374,0.9394,0.9298,0.9231],[0.9264,0.9264,0.9303,0.9321,0.9221,0.9153],[0.9197,0.9197,0.9236,0.9251,0.9149,0.9082],[0.9119,0.9119,0.9157,0.9166,0.9063,0.8998],[0.9046,0.9046,0.9084,0.9087,0.8984,0.892]]},"raptor":{"z":[2.01,2.35],"x":[0.165,0.335],"h":[[1.3186,1.3179,1.3171,1.3161,1.3149,1.3139],[1.3144,1.3138,1.3129,1.3119,1.3108,1.3098],[1.3097,1.3091,1.3083,1.3072,1.3059,1.3047],[1.3045,1.3038,1.303,1.3018,1.3005,1.2993],[1.2984,1.2978,1.2969,1.2958,1.2945,1.2933],[1.2929,1.2923,1.2915,1.2903,1.289,1.2879],[1.2857,1.285,1.2842,1.2833,1.282,1.2808],[1.278,1.2774,1.2766,1.2757,1.2747,1.2738],[1.2695,1.2689,1.2681,1.2672,1.2663,1.2655],[1.2606,1.2599,1.259,1.2579,1.2568,1.2561]]},"trm":{"z":[2.21,2.55],"x":[0.045,0.215],"h":[[1.4506,1.4504,1.4501,1.4496,1.4489,1.4482],[1.4464,1.4461,1.4458,1.4454,1.4447,1.444],[1.4417,1.4415,1.4412,1.4407,1.44,1.4393],[1.4368,1.4365,1.4362,1.4357,1.4349,1.4342],[1.4307,1.4304,1.43,1.4296,1.4289,1.4282],[1.4253,1.4249,1.4245,1.424,1.4234,1.4228],[1.4192,1.4188,1.4184,1.4179,1.4172,1.4167],[1.4119,1.4114,1.4109,1.4104,1.4097,1.409],[1.4033,1.4029,1.4024,1.4018,1.4012,1.4005],[1.3956,1.3952,1.3946,1.3941,1.3934,1.3929]]},"t2":{"z":[1.33,1.67],"x":[0.185,0.385],"h":[[1.2524,1.2518,1.2511,1.2502,1.2493,1.2482],[1.2503,1.2497,1.249,1.2481,1.2471,1.2465],[1.2479,1.2473,1.2465,1.2457,1.2447,1.2445],[1.2455,1.245,1.2442,1.2433,1.2424,1.2426],[1.2428,1.2422,1.2415,1.2406,1.2397,1.2403],[1.2402,1.2396,1.2389,1.238,1.2371,1.2382],[1.2373,1.2367,1.2359,1.2351,1.2341,1.2359],[1.2345,1.2339,1.2332,1.2323,1.2314,1.234],[1.2313,1.2307,1.2299,1.2291,1.2282,1.2319],[1.2283,1.2277,1.2269,1.2261,1.2251,1.2298]]},"lc79":{"z":[1.3800000000000001,1.72],"x":[0.285,0.455],"h":[[1.2466,1.2459,1.2449,1.2439,1.239,1.2278],[1.2453,1.2445,1.2435,1.2424,1.2376,1.2264],[1.2436,1.2429,1.2418,1.2408,1.236,1.2248],[1.2422,1.2414,1.2404,1.2394,1.2346,1.2233],[1.241,1.2398,1.2387,1.2377,1.2329,1.2216],[1.2403,1.2381,1.2371,1.2361,1.2312,1.22],[1.2395,1.2362,1.2351,1.2341,1.2293,1.218],[1.2385,1.2343,1.2333,1.2322,1.2274,1.2162],[1.2369,1.2321,1.2311,1.23,1.2252,1.2139],[1.2352,1.2299,1.2289,1.2278,1.223,1.2117]]},"d110":{"z":[1.23,1.5699999999999998],"x":[0.205,0.395],"h":[[1.2566,1.2565,1.2564,1.2562,1.2559,1.2557],[1.2553,1.2552,1.2551,1.2549,1.2546,1.2544],[1.2538,1.2537,1.2536,1.2534,1.2532,1.253],[1.2525,1.2524,1.2523,1.252,1.2518,1.2516],[1.2511,1.251,1.2508,1.2506,1.2504,1.2501],[1.2498,1.2496,1.2494,1.2493,1.249,1.2488],[1.2483,1.2482,1.248,1.2478,1.2475,1.2473],[1.247,1.2469,1.2467,1.2465,1.2462,1.2459],[1.2456,1.2454,1.2452,1.245,1.2447,1.2444],[1.2442,1.2441,1.2439,1.2436,1.2434,1.2431]]},"gw":{"z":[1.33,1.67],"x":[0.185,0.385],"h":[[1.3141,1.3139,1.3137,1.3133,1.3129,1.3126],[1.3125,1.3124,1.3119,1.3117,1.3113,1.3109],[1.3107,1.3106,1.3102,1.3099,1.3095,1.3091],[1.3093,1.3089,1.3086,1.3082,1.3079,1.3075],[1.3073,1.3071,1.3068,1.3065,1.3061,1.3057],[1.3058,1.3056,1.3052,1.3049,1.3045,1.3041],[1.304,1.3038,1.3034,1.3031,1.3027,1.3023],[1.3024,1.3022,1.3018,1.3015,1.3012,1.3007],[1.3006,1.3004,1.3001,1.2997,1.2994,1.299],[1.299,1.2988,1.2985,1.2982,1.2978,1.2974]]},"rav4":{"z":[1.33,1.67],"x":[0.205,0.395],"h":[[1.1336,1.1331,1.1324,1.1317,1.1306,1.1296],[1.1301,1.1295,1.1289,1.1282,1.1272,1.1262],[1.1261,1.1256,1.125,1.1244,1.1234,1.1224],[1.1223,1.1219,1.1213,1.1207,1.1196,1.1186],[1.118,1.1176,1.117,1.1164,1.1152,1.1143],[1.1141,1.1137,1.1131,1.1125,1.1113,1.1104],[1.1098,1.1093,1.1086,1.1081,1.1068,1.1059],[1.1053,1.1048,1.1041,1.1036,1.1022,1.1015],[1.1003,1.0998,1.0991,1.0985,1.0972,1.0965],[1.0958,1.0953,1.0946,1.094,1.0926,1.0921]]},"y60":{"z":[1.3800000000000001,1.72],"x":[0.185,0.385],"h":[[1.1489,1.1489,1.1489,1.1489,1.1489,1.1489],[1.1473,1.1473,1.1473,1.1473,1.1473,1.1473],[1.1456,1.1456,1.1456,1.1456,1.1456,1.1456],[1.144,1.144,1.144,1.144,1.144,1.144],[1.1422,1.1422,1.1422,1.1422,1.1422,1.1422],[1.1406,1.1406,1.1406,1.1406,1.1406,1.1406],[1.1388,1.1388,1.1388,1.1388,1.1388,1.1388],[1.1372,1.1372,1.1372,1.1372,1.1372,1.1372],[1.1355,1.1355,1.1355,1.1355,1.1355,1.1355],[1.1339,1.1339,1.1339,1.1339,1.1339,1.1339]]},"fj":{"z":[1.23,1.5699999999999998],"x":[0.285,0.455],"h":[[1.2794,1.2855,1.2861,1.2857,1.2851,1.2836],[1.2783,1.2843,1.2849,1.2846,1.284,1.2825],[1.277,1.2829,1.2836,1.2833,1.2827,1.2813],[1.2756,1.2815,1.2823,1.2819,1.2814,1.2799],[1.274,1.2799,1.2806,1.2803,1.2798,1.2782],[1.2723,1.2783,1.2789,1.2785,1.278,1.2765],[1.2703,1.2763,1.2768,1.2764,1.2759,1.2745],[1.2683,1.2744,1.2749,1.2745,1.274,1.2726],[1.266,1.272,1.2725,1.2721,1.2716,1.2701],[1.2638,1.2698,1.2703,1.2699,1.2694,1.2679]]}};
+  function bonnet(g, K, p) {
+    var H = HOOD[K]; if (!H || !(p.turbo === 'big' || p.fi === 'sc' || p.fi === 'turbo')) return; var h = function (x, z) { x = Math.abs(x); var u = Math.max(0, Math.min(4.999, (x - H.x[0]) / (H.x[1] - H.x[0]) * 5)), v = Math.max(0, Math.min(8.999, (z - H.z[0]) / (H.z[1] - H.z[0]) * 9)), i = Math.floor(u), j = Math.floor(v), a = u - i, c = v - j, A = H.h; return (A[j][i] * (1 - a) + A[j][i + 1] * a) * (1 - c) + (A[j + 1][i] * (1 - a) + A[j + 1][i + 1] * a) * c; };
+    var zm = (H.z[0] + H.z[1]) / 2, hl = 0.15, x0 = H.x[0] + 0.015, x1 = H.x[1] - 0.015, f = new B(), l = new B(), bk = new B();
+    [1, -1].forEach(function (sx) { var i, j, N = 8, c0 = bk.p.length / 3;
+      for (j = 0; j <= N; j++) for (i = 0; i <= 4; i++) { var x = x0 + (x1 - x0) * i / 4, z = zm - hl + 2 * hl * j / N; bk.v(sx * x, h(x, z) + 0.0028, z); } for (j = 0; j < N; j++) for (i = 0; i < 4; i++) { var a = c0 + j * 5 + i; bk.quad(a, a + 1, a + 6, a + 5); }
+      var ring = []; for (j = 0; j <= N; j++) ring.push([x0, zm - hl + 2 * hl * j / N]); for (i = 1; i <= 4; i++) ring.push([x0 + (x1 - x0) * i / 4, zm + hl]); for (j = N - 1; j >= 0; j--) ring.push([x1, zm - hl + 2 * hl * j / N]); for (i = 3; i >= 0; i--) ring.push([x0 + (x1 - x0) * i / 4, zm - hl]);
+      sweep(f, ring.map(function (r) { return [sx * r[0], h(r[0], r[1]) + 0.002, r[1]]; }), [[-0.008, -0.004], [-0.006, 0.004], [0, 0.006], [0.006, 0.004], [0.008, -0.004]], {});
+      for (j = 0; j < 6; j++) { var zc = zm + hl - 0.03 - j * 0.048, c1 = l.p.length / 3; for (i = 0; i <= 4; i++) { var xx = x0 + 0.006 + (x1 - x0 - 0.012) * i / 4, y = h(xx, zc); l.v(sx * xx, y + 0.002, zc + 0.012); l.v(sx * xx, h(xx, zc - 0.016) + 0.021, zc - 0.016); l.v(sx * xx, h(xx, zc - 0.018) + 0.018, zc - 0.018); l.v(sx * xx, y + 0.004, zc + 0.004); } for (i = 0; i < 4; i++) for (var m = 0; m < 3; m++) { var q = c1 + i * 4 + m; l.quad(q, q + 1, q + 5, q + 4); } } });
+    pmesh(g, bk, 'ssdk', 'upg_hoodvent_back'); pmesh(g, f, 'louv', 'upg_hoodvent'); pmesh(g, l, 'louv', 'upg_hoodvent_l', 1);
+  }
+
+  /* ---------------------------------------------------------------- the Jeep's engine bay (its bonnet opens) */
+  function jeepBay(g, p) {
+    var b, i, lo = LOW(), n = lo ? 12 : 24;
+    if (p.intake === 'stock') { b = new B(); rbox(b, [-0.385, 1.045, 1.33], [0.2, 0.2, 0.23], 0.018); rbox(b, [-0.385, 1.09, 1.33], [0.212, 0.012, 0.242], 0.004); pmesh(g, b, 'plas', 'upg_airbox', 1); b = new B(); [[-0.29, 1.43], [-0.48, 1.43], [-0.29, 1.23], [-0.48, 1.23]].forEach(function (q) { box(b, [q[0], 1.088, q[1]], [0.02, 0.036, 0.016]); }); pmesh(g, b, 'ss', 'upg_airbox_clip'); }
+    if (p.intake === 'race') { b = new B(); rod(b, [-0.275, 1.07, 1.335], [-0.475, 1.06, 1.335], [[0, 0.045], [0.12, 0.058]], n); rod(b, [-0.275, 1.07, 1.335], [-0.475, 1.06, 1.335], [[0.93, 0.088], [1, 0.084], [1, 0.045], [0.9, 0.001]], n); pmesh(g, b, 'ss', 'upg_cone_cap');
+      b = new B(); var pr = [], nn = lo ? 24 : 72; for (i = 0; i < 2; i++) { var t = i ? 0.93 : 0.12, R = i ? 0.087 : 0.06, x = -0.275 - 0.2 * t, y = 1.07 - 0.01 * t, c0 = b.p.length / 3; for (var k = 0; k < nn; k++) { var a = k / nn * Math.PI * 2, r = R * (k & 1 ? 0.93 : 1); b.v(x, y + Math.cos(a) * r, 1.335 + Math.sin(a) * r); } pr.push(c0); } for (i = 0; i < nn; i++) b.quad(pr[0] + i, pr[0] + (i + 1) % nn, pr[1] + (i + 1) % nn, pr[1] + i); pmesh(g, b, 'filt', 'upg_cone', 1);
+      b = new B(); box(b, [-0.39, 1.045, 1.225], [0.22, 0.19, 0.003]); box(b, [-0.278, 1.02, 1.335], [0.003, 0.05, 0.22]); tube(b, [[-0.5, 1.14, 1.225], [-0.28, 1.14, 1.225]], 0.005, 6); pmesh(g, b, 'cover', 'upg_heatshield'); }
+    if (p.fi === 'sc') { b = new B(); var C = [0.17, 1.075, 1.345]; /* centrifugal blower: volute, bearing case, pulley, discharge pipe to the plenum */
+      rod(b, [C[0], C[1], C[2] - 0.055], [C[0], C[1], C[2] + 0.0], [[0, 0.03], [0.1, 0.066], [0.35, 0.082], [0.7, 0.082], [0.95, 0.066], [1, 0.03]], n); rod(b, [C[0], C[1], C[2]], [C[0], C[1], C[2] + 0.04], [[0, 0.045], [1, 0.04], [1, 0.001]], n); pmesh(g, b, 'sh_alu', 'upg_sc');
+      b = new B(); rod(b, [C[0], C[1], C[2] + 0.04], [C[0], C[1], C[2] + 0.075], [[0, 0.001], [0, 0.038], [0.1, 0.038], [0.1, 0.033], [0.9, 0.033], [0.9, 0.038], [1, 0.038], [1, 0.012], [0.8, 0.001]], n); pmesh(g, b, 'sh_black', 'upg_sc_pulley');
+      b = new B(); tube(b, smooth([[C[0], C[1] + 0.055, C[2] - 0.03], [C[0] - 0.07, C[1] + 0.068, C[2] - 0.03], [C[0] - 0.15, C[1] + 0.06, C[2] - 0.05], [0, 1.135, 1.2]], lo ? 2 : 5), 0.029, n); pmesh(g, b, 'ss', 'upg_sc_pipe');
+      b = new B(); tube(b, [[C[0] - 0.036, C[1], C[2] + 0.058], [C[0] - 0.125, 0.9, C[2] + 0.058]], 0.005, 5); tube(b, [[C[0] + 0.036, C[1], C[2] + 0.058], [C[0] - 0.02, 0.88, C[2] + 0.058]], 0.005, 5); pmesh(g, b, 'rubberx', 'upg_sc_belt'); }
+    if (p.fi === 'turbo') { b = new B(); var D = [-0.335, 1.07, 1.05]; rod(b, [D[0], D[1], D[2] - 0.005], [D[0], D[1], D[2] + 0.055], [[0, 0.03], [0.15, 0.056], [0.4, 0.066], [0.75, 0.062], [0.9, 0.044], [1, 0.044], [1, 0.036], [0.6, 0.02]], n); tube(b, smooth([[D[0] - 0.045, D[1] + 0.02, D[2] + 0.025], [D[0] + 0.01, D[1] + 0.075, D[2] + 0.06], [D[0] + 0.02, D[1] + 0.07, D[2] + 0.2], [-0.26, 1.12, 1.36], [-0.12, 1.13, 1.4]], lo ? 2 : 5), 0.024, n); pmesh(g, b, 'sh_alu', 'upg_turbo');
+      b = new B(); rod(b, [D[0], D[1], D[2] - 0.09], [D[0], D[1], D[2] - 0.03], [[0, 0.03], [0.15, 0.05], [0.5, 0.058], [0.85, 0.05], [1, 0.028]], n); pmesh(g, b, 'burnt2', 'upg_turbo_hot'); b = new B(); tube(b, smooth([[D[0], D[1] - 0.03, D[2] - 0.06], [D[0] + 0.02, D[1] - 0.12, D[2] - 0.05], [D[0] + 0.03, 0.86, D[2] - 0.1], [D[0] + 0.02, 0.78, D[2] - 0.2]], 4), 0.028, lo ? 8 : 14); pmesh(g, b, 'heat', 'upg_turbo_wrap');
+      b = new B(); rod(b, [D[0], D[1], D[2] - 0.03], [D[0], D[1], D[2] - 0.004], [[0, 0.024], [1, 0.024]], n); pmesh(g, b, 'sp_black', 'upg_turbo_core'); }
+    if (p.swap === 'v8') { b = new B(); /* V8: intake manifold with eight runners, coil packs along the wide covers */
+      rbox(b, [0, 1.142, 1.035], [0.2, 0.055, 0.42], 0.02); for (i = 0; i < 4; i++) [1, -1].forEach(function (sx) { tube(b, smooth([[sx * 0.05, 1.166, 0.9 + i * 0.095], [sx * 0.12, 1.164, 0.9 + i * 0.095], [sx * 0.165, 1.115, 0.9 + i * 0.095]], 4), 0.024, lo ? 6 : 10); }); pmesh(g, b, 'plas', 'upg_v8_manifold');
+      b = new B(); [1, -1].forEach(function (sx) { rbox(b, [sx * 0.235, 1.098, 1.045], [0.105, 0.05, 0.47], 0.014); }); pmesh(g, b, 'cover', 'upg_v8_cover', 1); b = new B(); [1, -1].forEach(function (sx) { for (i = 0; i < 4; i++) rbox(b, [sx * 0.235, 1.134, 0.875 + i * 0.113], [0.06, 0.026, 0.055], 0.006); }); pmesh(g, b, 'sh_black', 'upg_v8_coil', 1);
+      b = new B(); rod(b, [0, 1.125, 1.24], [0, 1.125, 1.3], [[0, 0.047], [0.8, 0.047], [0.8, 0.052], [1, 0.052], [1, 0.04], [0.5, 0.001]], n); pmesh(g, b, 'sh_alu', 'upg_v8_tb'); }
+  }
+
+  /* ---------------------------------------------------------------- cabin: roll cage, rear strut brace, seats out */
+  var CG = { a220: { h: [[0.685, 0.36, -0.47], [0.685, 0.72, -0.47], [0.655, 0.98, -0.47], [0.56, 1.22, -0.47], [0.49, 1.318, -0.47]], roof: [[0.49, 1.318, -0.47], [0.49, 1.335, -0.15], [0.5, 1.28, 0.16], [0.6, 1.03, 0.6], [0.67, 0.84, 0.8], [0.68, 0.45, 0.82]], back: [[0.47, 1.31, -0.48], [0.5, 1.05, -1.38], [0.5, 0.62, -1.52]], bar: 0.95, brace: [0.56, 1.05, -1.43] },
+    rav4: { h: [[0.7, 0.46, -0.47], [0.71, 0.9, -0.47], [0.68, 1.14, -0.47], [0.58, 1.4, -0.47], [0.52, 1.475, -0.47]], roof: [[0.52, 1.475, -0.47], [0.53, 1.485, -0.1], [0.55, 1.42, 0.2], [0.655, 1.17, 0.66], [0.71, 0.98, 0.84], [0.71, 0.55, 0.86]], back: [[0.5, 1.47, -0.48], [0.56, 1.1, -1.5], [0.58, 0.8, -1.7]], bar: 1.08, brace: [0.62, 1.0, -1.66] } };
+  var SEAT = { a220: { on: /^(sport|race)$/, box: [0, 0.69, 0.4, 1.24, -1.44, -0.52], mat: /Cabin/, floor: [0.62, 0.41, -1.3, -0.5], wall: [0.6, 0.41, 0.97, -1.31] }, rav4: { on: /^(sport|race)$/, box: [0, 0.69, 0.5, 1.4, -1.42, -0.5], mat: /Leather|Plastic|0_055/, floor: [0.64, 0.5, -1.35, -0.48] },
+    raptor: { on: /^race$/, box: [0, 0.72, 0.76, 1.63, -0.975, -0.2], mat: /Leather|costuras|Metal_Int|Int_T/, floor: [0.7, 0.77, -0.98, -0.2] }, trm: { on: /^race$/, box: [0, 0.79, 0.8, 1.76, -1.07, -0.22], mat: /Leather|costuras|Metal_Int|Int_T/, floor: [0.77, 0.82, -1.08, -0.22] },
+    d110: { on: /^street$/, box: [0, 0.73, 0.85, 1.86, -1.02, -0.42], mat: /matte|metal/, box2: [0, 0.76, 0.85, 1.46, -2.0, -1.06] }, gw: { on: /^street$/, box: [0, 0.75, 0.885, 1.82, -1.37, -0.7], mat: /matte|metal/ }, fj: { on: /^street$/, box: [0, 0.68, 0.76, 1.62, -1.3, -0.57], mat: /int|trim|steel/ },
+    lc79: { on: /^street$/, box: [0, 0.95, 1.1, 2.1, -0.66, -0.415], mat: /trim|steel/, hide: /^(lx_tyre|lx_rim)$/ }, jk: { on: /^race$/, box: [0, 0.7, 0.8, 1.86, -1.62, -0.8], mat: /^(leather|leather_quilt|fabric|piping|plastic|bolt_black|frame|chrome)$/, strip: /^(net|paracord)$/ } };
+  function cabin(g, K, p, cuts, hide) {
+    var C = CG[K], s = SEAT[K], b, lo = LOW(), n = lo ? 6 : 10, w = p.weight;
+    if (s && w && w !== 'stock') { if (s.strip) hide.push(s.strip); if (s.on.test(w)) { cuts.push({ box: s.box, mat: s.mat }); if (s.box2) cuts.push({ box: s.box2, mat: s.mat }); if (s.hide) hide.push(s.hide);
+      if (s.floor) { var f = s.floor; b = new B(); box(b, [0, f[1], (f[2] + f[3]) / 2], [2 * f[0], 0.006, f[3] - f[2]]); for (var i = 0; i < 6; i++) box(b, [-f[0] * 0.8 + i * f[0] * 0.32, f[1] + 0.006, (f[2] + f[3]) / 2], [0.03, 0.008, (f[3] - f[2]) * 0.92]); if (s.wall) box(b, [0, (s.wall[1] + s.wall[2]) / 2, s.wall[3]], [2 * s.wall[0], s.wall[2] - s.wall[1], 0.006]); pmesh(g, b, 'findk', 'upg_barefloor', 1); } } }
+    if (!C) return; if (p.chassisR === 'brace' || p.chassisR === 'cage') { var q = C.brace; b = new B(); tube(b, [[-q[0], q[1], q[2]], [q[0], q[1], q[2]]], 0.0165, n); pmesh(g, b, 'sp_red', 'upg_brace_r'); b = new B(); [1, -1].forEach(function (sx) { rbox(b, [sx * q[0], q[1] - 0.012, q[2]], [0.05, 0.05, 0.08], 0.008); }); pmesh(g, b, 'sh_alu', 'upg_brace_foot', 1); }
+    if (p.chassisR === 'cage') { b = new B(); var R = 0.021, pd = new B(), k = lo ? 2 : 5, H = smooth(C.h, k), full = H.concat(H.slice(0, -1).reverse().map(function (P) { return [-P[0], P[1], P[2]]; })); tube(b, full, R, n);
+      [1, -1].forEach(function (sx) { tube(b, smooth(C.roof.map(function (P) { return mir(P, sx); }), k), R, n); tube(b, C.back.map(function (P) { return mir(P, sx); }), R * 0.9, n);
+        var A = C.h[1], F = C.roof[C.roof.length - 1], dy = 0.16; tube(b, [[sx * A[0], A[1] + 0.03, A[2]], [sx * F[0], F[1] + dy - 0.02, F[2]]], R * 0.9, n); [C.h[0], F].forEach(function (P) { box(pd, [sx * P[0], P[1], P[2]], [0.1, 0.008, 0.11]); }); });
+      var hx = function (y) { for (var i = 0; i < C.h.length - 1; i++) if (y <= C.h[i + 1][1]) { var t = (y - C.h[i][1]) / (C.h[i + 1][1] - C.h[i][1]); return C.h[i][0] + (C.h[i + 1][0] - C.h[i][0]) * t; } return C.h[C.h.length - 1][0]; }, zh = C.h[0][2], top = C.h[C.h.length - 1], bx = hx(C.bar);
+      tube(b, [[-bx, C.bar, zh], [bx, C.bar, zh]], R * 0.9, n); tube(b, [[top[0] - 0.02, top[1] - 0.01, zh], [-hx(C.h[0][1] + 0.12), C.h[0][1] + 0.12, zh]], R * 0.9, n);
+      var fr = C.roof[2]; tube(b, [[-fr[0], fr[1], fr[2]], [fr[0], fr[1], fr[2]]], R * 0.9, n); var bk = C.back[1]; tube(b, [[top[0] - 0.02, top[1] - 0.01, zh - 0.01], [-bk[0], bk[1], bk[2]]], R * 0.8, n);
+      pmesh(g, b, 'cage', 'upg_cage'); pmesh(g, pd, 'cagedk', 'upg_cage_foot'); }
+    if (K === 'a220' && w === 'race' || K === 'rav4' && w === 'race') { var a2 = K === 'a220' ? [-0.42, 0.292, 2.225] : [-0.42, 0.4, 2.215]; b = new B(); var rg = []; for (var t9 = 0; t9 <= 20; t9++) { var a9 = t9 / 20 * Math.PI * 2; rg.push([a2[0], a2[1] - 0.012 + Math.cos(a9) * 0.027, a2[2] + 0.062 + Math.sin(a9) * 0.027]); } tube(b, rg, 0.0065, lo ? 5 : 9, false); rod(b, [a2[0], a2[1], a2[2] - 0.08], [a2[0], a2[1] - 0.006, a2[2] + 0.04], [[0, 0.009], [1, 0.009], [1, 0.001]], 10); pmesh(g, b, 'strap', 'upg_towstrap'); }
+  }
+  /* finned differential covers (rear face) where the axle can be seen */
+  var DF = { raptor: [0.005, 0.4, -1.775], trm: [0.006, 0.43, -1.935], lc79: [0.0, 0.408, -1.72], fj: [0.0, 0.4, -1.47], y60: [0.1, 0.4, -1.6], d110: [-0.1, 0.4, -1.56], gw: [0.045, 0.4, -1.6] };
+  function diffcover(g, K, p) { var D = DF[K]; if (!D || p.diff !== 'both' || K === 'y60') return; var b = new B(), n = LOW() ? 12 : 28, z = D[2]; rod(b, [D[0], D[1], z + 0.05], [D[0], D[1], z - 0.03], [[0, 0.112], [0.35, 0.112], [0.4, 0.1], [0.8, 0.088], [1, 0.06], [1, 0.001]], n); for (var i = -2; i <= 2; i++) box(b, [D[0], D[1] + i * 0.026, z - 0.026], [0.15 - Math.abs(i) * 0.022, 0.006, 0.026]); pmesh(g, b, 'cover', 'upg_diffcover');
+    b = new B(); for (i = 0; i < 10; i++) { var a = i / 10 * Math.PI * 2; rod(b, [D[0] + Math.cos(a) * 0.105, D[1] + Math.sin(a) * 0.105, z + 0.022], [D[0] + Math.cos(a) * 0.105, D[1] + Math.sin(a) * 0.105, z + 0.01], [[0, 0.007], [1, 0.007], [1, 0.0005]], 6); } pmesh(g, b, 'sh_black', 'upg_diffbolt'); }
+
+  /* ---------------------------------------------------------------- tyre types: an own tyre on each wheel, no lettering */
+  var TY = { /* depth of tread, tread width / section width, shoulder radius factor, rows [x centre, half width (of half tread), blocks round, gap, skew, phase, depth factor] ('rib' = unbroken) */
+    allseason: { h: 0.0075, w: 0.84, sh: 0.3, rows: [[0, 0.13, 72, 0.14, 0.25, 0], [0.36, 0.17, 72, 0.16, 0.35, 0.3], [-0.36, 0.17, 72, 0.16, 0.35, 0.6], [0.8, 0.2, 72, 0.2, 0.1, 0], [-0.8, 0.2, 72, 0.2, 0.1, 0.5]] },
+    summer: { h: 0.007, w: 0.88, sh: 0.22, rows: [[0.02, 0.17, 0], [0.42, 0.15, 0], [-0.4, 0.17, 0], [0.82, 0.18, 60, 0.12, 0.2, 0], [-0.82, 0.18, 60, 0.12, 0.2, 0.5]] },
+    sport: { h: 0.006, w: 0.92, sh: 0.17, rows: [[0.22, 0.19, 0], [-0.22, 0.19, 0], [0.73, 0.27, 40, 0.09, 0.5, 0], [-0.73, 0.27, 40, 0.09, 0.5, 0.5]] },
+    semi: { h: 0.005, w: 0.94, sh: 0.14, rows: [[0, 0.3, 0], [0.7, 0.3, 26, 0.07, 1.3, 0], [-0.7, 0.3, 26, 0.07, 1.3, 0.5]] },
+    slick: { h: 0, w: 0.97, sh: 0.1, rows: [] },
+    rally: { h: 0.0105, w: 0.88, sh: 0.2, rows: [[0.2, 0.15, 52, 0.36, 0, 0], [-0.2, 0.15, 52, 0.36, 0, 0.5], [0.58, 0.16, 52, 0.36, 0, 0.5], [-0.58, 0.16, 52, 0.36, 0, 0], [0.9, 0.1, 52, 0.4, 0, 0], [-0.9, 0.1, 52, 0.4, 0, 0.5]] },
+    at: { h: 0.012, w: 0.9, sh: 0.18, bite: 0.5, rows: [[0.17, 0.15, 40, 0.24, 0.8, 0], [-0.17, 0.15, 40, 0.24, 0.8, 0.5], [0.53, 0.15, 40, 0.3, -0.7, 0.4], [-0.53, 0.15, 40, 0.3, -0.7, 0.9], [0.87, 0.14, 40, 0.34, 0, 0], [-0.87, 0.14, 40, 0.34, 0, 0.5]] },
+    mt: { h: 0.0185, w: 0.97, sh: 0.12, bite: 1, rows: [[0.24, 0.21, 21, 0.42, 1.5, 0], [-0.24, 0.21, 21, 0.42, 1.5, 0.5], [0.79, 0.22, 21, 0.44, -0.25, 0.32], [-0.79, 0.22, 21, 0.44, -0.25, 0.82]] } };
+  var TYC = {};
+  function tyreGeo(type, R, bead, W, lo) {
+    var key = [type, R.toFixed(3), bead.toFixed(3), W.toFixed(3), lo ? 1 : 0].join('|'); if (TYC[key]) return TYC[key];
+    var t = TY[type], hw = W / 2, tw = hw * t.w, h = t.h, Rb = R - h, H = R - bead, dr = Math.min(0.02, H * 0.09) * (0.5 + t.sh * 2.2), b = new B(), i, j, segs = lo ? 20 : 60;
+    var crown = function (x) { var u = Math.min(1, Math.abs(x) / tw); return Rb - dr * Math.pow(u, 3.2); };
+    var side = [[bead - 0.004, hw * 0.74], [bead + 0.004, hw * 0.83], [bead + 0.016, hw * 0.87], [bead + H * 0.24, hw * 0.955], [bead + H * 0.45, hw * 1.0], [bead + H * 0.63, hw * 0.995], [bead + H * 0.78, Math.max(tw, hw * 0.965)]], cr = [[crown(tw), tw * 0.995]].concat((lo ? [0] : [0.85, 0.6, 0.3, 0]).map(function (u) { return [crown(tw * u), tw * u]; }));
+    if (lo) side = [side[0], side[2], side[4], side[6]]; var half = side.concat(cr), prof = half.concat(half.slice(0, -1).reverse().map(function (p) { return [p[0], -p[1]]; })); lathe(b, prof, segs);
+    /* moulded ring lines on the sidewall instead of any lettering */
+    if (!lo) [1, -1].forEach(function (s) { [[0.4, 0.0035]].forEach(function (q) { var r0 = bead + H * q[0], xs = s * hw * (q[0] < 0.5 ? 0.982 : 0.985); lathe(b, [[r0 - 0.004, xs - s * 0.003], [r0 - 0.002, xs + s * q[1]], [r0 + 0.002, xs + s * q[1]], [r0 + 0.004, xs - s * 0.003]], segs); }); });
+    var car = b.geo(), tb = new B();
+    function block(a0, a1, x0, x1, skew, dep, bite) { /* angles, x span, skew (angle shift across the width); own faces so edges stay crisp */
+      var nA = a1 - a0 > 0.12 && !lo ? 2 : 1, P = [], X = [x0, x1], ins = Math.min(0.0025, h * 0.25), k;
+      for (i = 0; i <= nA; i++) for (j = 0; j < 2; j++) { var f = i / nA, x = X[j], a = a0 + (a1 - a0) * f + skew * (j - 0.5) * (x1 - x0) / R, da = (i === 0 ? 1 : i === nA ? -1 : 0) * ins / R, xt = x + (j ? -ins : ins), rb = crown(x) - 0.002, rt = crown(x) + h * dep; P.push([x, Math.cos(a) * rb, Math.sin(a) * rb], [xt, Math.cos(a + da) * rt, Math.sin(a + da) * rt]); }
+      function qd(p, q, r, s) { var c = tb.p.length / 3; [p, q, r, s].forEach(function (z) { tb.v(P[z][0], P[z][1], P[z][2]); }); tb.quad(c, c + 1, c + 2, c + 3); }
+      for (i = 0; i < nA; i++) { var o = i * 4; qd(o + 1, o + 3, o + 7, o + 5); qd(o, o + 1, o + 5, o + 4); qd(o + 2, o + 6, o + 7, o + 3); } if (!lo) qd(0, 2, 3, 1); var e = nA * 4; qd(e, e + 1, e + 3, e + 2);
+      if (bite) { /* shoulder lug carried down the sidewall */
+        var s = x1 + x0 > 0 ? 1 : -1, xo = s > 0 ? x1 : x0, r0 = crown(xo) + h * dep * 0.8, r1 = bead + H * (0.86 - 0.16 * bite), xa = Math.max(tw, hw * 0.965) + 0.0065 * (0.5 + bite * 0.5), am = (a0 + a1) / 2 + skew * (s > 0 ? 0.5 : -0.5) * (x1 - x0) / R, wa = (a1 - a0) * 0.44, c1 = tb.p.length / 3;
+        P = []; [[am - wa, r0, xo - s * 0.004], [am + wa, r0, xo - s * 0.004], [am + wa, r0 - 0.014, s * xa], [am - wa, r0 - 0.014, s * xa], [am + wa * 0.8, r1, s * xa], [am - wa * 0.8, r1, s * xa], [am + wa * 0.8, r1 - 0.004, s * (xa - 0.012)], [am - wa * 0.8, r1 - 0.004, s * (xa - 0.012)], [am + wa, r0 - 0.02, s * (xa - 0.014)], [am - wa, r0 - 0.02, s * (xa - 0.014)]].forEach(function (q) { P.push([q[2], Math.cos(q[0]) * q[1], Math.sin(q[0]) * q[1]]); });
+        qd(0, 1, 2, 3); qd(3, 2, 4, 5); qd(5, 4, 6, 7); qd(2, 8, 6, 4); qd(3, 5, 7, 9); } }
+    t.rows.forEach(function (r) { var x0 = (r[0] - r[1]) * tw, x1 = (r[0] + r[1]) * tw; if (!r[2]) { var m = lo ? 1 : 4, pr = [[crown(x0) - 0.002, x0]]; for (j = 0; j <= m; j++) { var x = x0 + 0.002 + (x1 - x0 - 0.004) * j / m; pr.push([crown(x) + h, x]); } pr.push([crown(x1) - 0.002, x1]); lathe(tb, pr, segs); return; }
+      var n = lo ? 14 : r[2], pt = Math.PI * 2 / n, dir = r[0] < 0 ? -1 : 1; for (var q = 0; q < n; q++) { var a = (q + r[5]) * pt, len = pt * (1 - r[3]); if (type === 'mt' && Math.abs(r[0]) > 0.5) len *= q & 1 ? 1 : 0.82; var out = Math.abs(r[0]) > 0.7 ? 1 : 0, xe = type === 'mt' && out && q & 1 ? 0.07 * tw : 0; block(a, a + len, x0 + (dir > 0 ? xe : 0), x1 - (dir < 0 ? xe : 0), r[4] * dir, 1, out && t.bite && !lo ? t.bite * (q & 1 ? 1 : 0.6) : 0); } });
+    return TYC[key] = { car: car, tread: tb.empty() ? null : tb.geo() };
+  }
+  /* brake discs: [centre x from the wheel plane (outward +), radius] measured from the models */
+  var RT = { a220: [0.013, 0.18], raptor: [0.002, 0.164], trm: [0.0, 0.174], rav4: [0.023, 0.156], t2: [0.024, 0.178], lc79: [0.006, 0.172], fj: [-0.028, 0.158], y60: [0.004, 0.15], d110: [-0.04, 0.156], gw: [-0.014, 0.205], jk: [-0.04, 0.158] };
+  var RTC = {};
+  function rotorGeo(R, race, lo) {
+    var k = R.toFixed(3) + race + lo; if (RTC[k]) return RTC[k]; var th = 0.0165, Ri = R * 0.6, b = new B(), d = new B(), n = lo ? 14 : 38, i, s;
+    lathe(b, lo ? [[Ri, th], [R, th], [R, -th], [Ri, -th]] : [[Ri, th], [R - 0.0015, th], [R, th - 0.0015], [R, 0.0035], [R - 0.012, 0.0035], [R - 0.012, -0.0035], [R, -0.0035], [R, -th + 0.0015], [R - 0.0015, -th], [Ri, -th], [Ri, th]], n);
+        [1, -1].forEach(function (f) { var x = f * (th + 0.0004), ns = lo ? 6 : 8; for (i = 0; i < ns; i++) { var a0 = i / ns * Math.PI * 2, c0 = d.p.length / 3; for (s = 0; s <= 3; s++) { var u = s / 3, r = Ri + 0.006 + (R - Ri - 0.012) * u, aa = a0 + f * u * 0.42, da = 0.0019 / r; d.v(x, Math.cos(aa - da) * r, Math.sin(aa - da) * r); d.v(x, Math.cos(aa + da) * r, Math.sin(aa + da) * r); } for (s = 0; s < 3; s++) d.quad(c0 + s * 2, c0 + s * 2 + 1, c0 + s * 2 + 3, c0 + s * 2 + 2); }
+      if (race) { var nh = lo ? 0 : 42; for (i = 0; i < nh; i++) { var g3 = i % 6; if (g3 === 5) continue; var ah = i / nh * Math.PI * 2 + 0.03, rh = Ri + 0.012 + (R - Ri - 0.024) * (g3 / 4), c1 = d.p.length / 3, m = 6; for (s = 0; s < m; s++) { var q = s / m * Math.PI * 2; d.v(x, Math.cos(ah) * rh + Math.cos(q) * 0.0036, Math.sin(ah) * rh + Math.sin(q) * 0.0036); } for (s = 1; s < m - 1; s++) d.tri(c1, c1 + s, c1 + s + 1); } } });
+    var hat = new B(); if (!lo) lathe(hat, [[Ri + 0.002, 0.004], [R * 0.52, 0.004], [R * 0.5, th + 0.014], [0.03, th + 0.014]], n); return RTC[k] = { disc: b.geo(), dark: lo ? null : d.geo(), hat: lo ? null : hat.geo() };
+  }
+  function wheelParts(rt, id, K, d, st) {
+    var p = d.parts || {}, fit = id === 'a220' ? 'summer' : id === 'rav4' || id === 'gw' ? 'allseason' : 'at', comp = p.comp || fit, own = comp !== fit && TY[comp], lo = LOW(), i, br = p.brakes && p.brakes !== 'stock' ? p.brakes : null;
+    for (i = 0; i < 4; i++) { var S = st.w && st.w[i]; if (!S) continue; var w = S.w, m = S.m, cfg = WHEEL[id], R2, be, wd, cx;
+      if (id === 'jk') { S.tyres.forEach(function (t) { t.visible = true; }); m = measure(w, cfg); R2 = m.R; be = m.bead; wd = m.tx[1] - m.tx[0]; cx = (m.tx[0] + m.tx[1]) / 2; }
+      else { R2 = d.P.tyreRadius; var ri = (d.ext.ws.rim || 18) / (rt.userData.upgRim0 || CARRIM[id] || 18); be = m.bead * ri; if (R2 - be < 0.05) be = R2 - 0.05; var wf = (i < 2 ? d.ext.ws.widF : d.ext.ws.widR) || WID0[id]; wd = (m.tx[1] - m.tx[0]) * wf / WID0[id]; cx = (m.tx[0] + m.tx[1]) / 2; }
+      var tk = own ? [comp, R2.toFixed(3), be.toFixed(3), wd.toFixed(3)].join() : '';
+      if (S.tyk !== tk || (own && S.tyg && S.tyg.parent !== w)) { S.tyk = tk; if (S.tyg && S.tyg.parent) S.tyg.parent.remove(S.tyg); S.tyg = null;
+        if (own) { var G2 = tyreGeo(comp, R2, be, wd, lo), g = new T.Group(); g.name = 'upg_tyre'; [[G2.car, 'tyrewall'], [G2.tread, 'tyre']].forEach(function (q, z) { if (!q[0]) return; var o = new T.Mesh(q[0], xm(q[1])); o.name = 'upg_tyre_' + (z ? 'tread' : comp === 'slick' ? 'slick' : 'wall'); o.castShadow = o.receiveShadow = true; g.add(o); }); g.position.x = cx; if (S.right) g.rotation.y = Math.PI; w.add(g); S.tyg = g; } }
+      S.tyres.forEach(function (t) { t.visible = !own; });
+      var bk = br || ''; if (S.brk !== bk) { S.brk = bk; if (S.brg && S.brg.parent) S.brg.parent.remove(S.brg); S.brg = null;
+        if (br && RT[K]) { var q2 = RT[K], RG = rotorGeo(q2[1] * (br === 'race' ? 1.1 : 1.015), br === 'race' ? 1 : 0, lo ? 1 : 0), gr = new T.Group(); gr.name = 'upg_rotor'; [[RG.disc, 'disc'], [RG.dark, 'discdk'], [RG.hat, br === 'race' ? 'sh_black' : 'disc']].forEach(function (q) { if (!q[0]) return; var o = new T.Mesh(q[0], xm(q[1])); o.name = 'upg_rotor_' + q[1]; o.castShadow = false; o.receiveShadow = true; gr.add(o); });
+          gr.position.x = (S.right ? -1 : 1) * q2[0]; if (S.right) gr.rotation.y = Math.PI; w.add(gr); S.brg = gr; } }
+    }
+  }
+  /* recolour the Jeep's own springs, damper bodies and links; hide what a part takes off */
+  function swapMats(rt, st, map, hide) {
+    var key = JSON.stringify(map) + hide.map(String).join(); if (st.smk === key) return; st.smk = key;
+    (st.smL || []).forEach(function (q) { if (q[1]) { if (q[0].material === q[2]) q[0].material = q[1]; } else q[0].visible = true; }); st.smL = [];
+    rt.traverse(function (m) { if (!m.isMesh || !m.material || Array.isArray(m.material) || /^upg/.test(m.name)) return; var n = m.material.name || '', k = map[n]; for (var q = m.parent; q && q !== rt; q = q.parent) if (/^(wheel|brake|upg_)/.test(q.name || '')) return;
+      if (k) { var nm = xm(k); st.smL.push([m, m.material, nm]); m.material = nm; } else if (m.visible && hide.some(function (h) { return h.test(n); })) { st.smL.push([m, null]); m.visible = false; } });
+  }
+  function mechanical(rt, id, d, st) {
+    var body = rt.getObjectByName('body'), p = d.parts; if (!p) return; var K = KY(id);
+    wheelParts(rt, id, K, d, st); if (!body) return;
+    var key = ['susp', 'damp', 'arb', 'exhaust', 'ic', 'turbo', 'fi', 'intake', 'swap', 'chassisR', 'weight', 'diff'].map(function (k) { return p[k] || ''; }).join('|') + (LOW() ? 'L' : ''); if (st.mk === key && (!st.mg || st.mg.parent)) return; st.mk = key; st.kv = (st.kv || 0) + 1;
+    if (st.mg) { if (st.mg.parent) st.mg.parent.remove(st.mg); dispose(st.mg); st.mg = null; }
+    var g = new T.Group(), cuts = [], hide = [], map = {}; g.name = 'upg_mech';
+    [function () { suspension(g, id, K, d, cuts); }, function () { swaybars(g, id, K, p); }, function () { exhaust(g, K, p); }, function () { intercooler(g, K, p); }, function () { bonnet(g, K, p); }, function () { cabin(g, K, p, cuts, hide); }, function () { diffcover(g, K, p); }, function () { if (id === 'jk') jeepBay(g, p); }].forEach(function (f, i) { try { f(); } catch (e) { if (root.console) console.warn('[upg vis] part', i, e); } });
+    if (IC[K] && IC[K].hide && p.ic && p.ic !== 'stock') hide.push(IC[K].hide);
+    if (id === 'jk') { var l = suspLook(id, p); if (l.spm) map.spring = l.spm; if (l.shm) map.shock_body = l.shm; if (l.armm) map.arm = l.armm; if (p.intake === 'stock' || p.intake === 'race') hide.push(/^filter_red$/); if (p.exhaust && p.exhaust !== 'stock') { map.exhaust = 'ss'; } }
+    swapMats(rt, st, map, hide); cut(rt, body, st, cuts);
+    if (g.children.length) { join(g); body.add(g); st.mg = g; }
+  }
+  /* one mesh per material (a car keeps about 15 draws instead of 80); what is bolted to the bonnet or the front bumper stays apart so it can go with that panel */
+  function join(g) {
+    var by = {}, list = g.children.slice(), low = LOW();
+    list.forEach(function (m) { var tag = /^upg_hoodvent/.test(m.name) ? 'hood' : /^upg_tow/.test(m.name) ? 'tow' : 'mech', k = 'upg_' + tag + '_' + m.material.name.slice(5); (by[k] = by[k] || []).push(m); g.remove(m); });
+    Object.keys(by).forEach(function (k) { var L = by[k], nv = 0, ni = 0; L.forEach(function (m) { nv += m.geometry.attributes.position.count; ni += m.geometry.index.count; });
+      var P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), v = 0, q = 0; L.forEach(function (m) { var a = m.geometry, ix = a.index.array; P.set(a.attributes.position.array, v * 3); N.set(a.attributes.normal.array, v * 3); for (var i = 0; i < ix.length; i++) I[q++] = ix[i] + v; v += a.attributes.position.count; a.dispose(); });
+      var o = new T.Geo(); for (var ak in o.attributes) o.deleteAttribute(ak); o.setAttribute('position', new T.Attr(P, 3)); o.setAttribute('normal', new T.Attr(N, 3)); o.setIndex(new T.Attr(I, 1)); o.addGroup(0, ni, 0); o.addGroup(ni, 0, 0); o.computeBoundingSphere(); o.computeBoundingBox();
+      var r = new T.Mesh(o, L[0].material); r.name = k; r.castShadow = !low; r.receiveShadow = true; r.userData.parts = L.map(function (m) { return m.name; }); g.add(r); });
+  }
+  V.mechanical = mechanical; V.tyreGeo = tyreGeo;
+
   /* ---------------------------------------------------------------- apply to a car model */
   /* mode 'garage': root = the car's own root (glTF scene in it); the body is lifted onto the new wheels here.
      mode 'drive': root = the visual made by the game (body under 'hold'); the physics places body and wheels. */
@@ -8030,6 +8337,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     var st = root.userData.upgVis || (root.userData.upgVis = { mode: mode });
     st.mode = mode;
     try { wheels(root, id, d, st); } catch (e) { if (root.console) console.warn('[upg vis] wheels', e); }
+    try { mechanical(root, id, d, st); } catch (e) { if (typeof console !== 'undefined') console.warn('[upg vis] mechanical', e); }
     /* body kit */
     var vis = d.vis || {}, kk = JSON.stringify([vis.lip, vis.skirt, vis.diffuser, vis.wing, vis.roofwing, vis.rack, vis.roofbar, vis.sliders, vis.chase, vis.flare]);
     var body = root.getObjectByName('body');
@@ -8616,7 +8924,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     }
     function showOnCar(d, weapons) {
       if (!root) root = rootOf(cur); if (!root) return;
-      try { if (cur === 'jk' && d.jk && G.applyParts) G.applyParts(d.jk.parts); V.apply(three(), cur, root, d, 'garage'); } catch (e) { warn('show', e); }
+      try { if (cur === 'jk' && d.jk && G.applyParts) { var jp = d.jk.parts, dh = d.ext && d.ext.hAvg || 0; if (dh) { jp = JSON.parse(JSON.stringify(jp)); jp.lift = +(jp.lift + dh / 0.0254).toFixed(2); } G.applyParts(jp); /* coilover height shows here as it does in the game */ } V.apply(three(), cur, root, d, 'garage'); } catch (e) { warn('show', e); }
       try { showWeapons(freeRoam() ? [] : (weapons || lo)); } catch (e) { warn('weapons', e); }   /* Free roam: no guns on the car */
       try { G.renderer.shadowMap.needsUpdate = true; } catch (e) {}
       audio(d);
