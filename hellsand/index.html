@@ -4055,51 +4055,52 @@ body.clean .gsheet{display:none!important}
 </script>
 
 <script>
-/* mode_pick.js: Free roam or Battle, chosen at the start (garage page and drive.html).
-   - A full-screen card with two big tiles. Touch, mouse, keyboard (arrows, Enter, 1 / 2, Esc keeps the last choice) and a
-     controller (D-pad or left stick to move, A / cross to choose, B / circle keeps the last choice).
-   - Free roam: drive, tune and explore, the war zone is off (no zombies, raiders, jets, weapons, squad, loot; war modules idle).
-     Battle: the war zone is on. The choice is stored in localStorage 'jk-mode' (free | battle) and mirrored to 'jk-war' (0 | 1),
-     which mods/90_war_core.js reads at start-up; drive.html?mode=free|battle (the garage's Drive link adds it) wins over storage.
-   - Asked once per session (sessionStorage 'jk-mode-asked'): when the garage opens, or when drive.html is opened directly.
-     Switchable later: garage top bar button, drive Menu (Drive > Game mode) and the quick wheel (Combat page), which all go
-     through window.__war.setOn on drive.html; this file keeps 'jk-mode' in step.
+/* mode_pick.js: how you play: Traffic Run (default), Free drive, Race. Loaded first on both pages (garage and drive.html).
+
+   ===== THE COMBAT SWITCH ===== everything of the war zone (weapons, zombies, raiders, jets, loot, battle events) is on the shelf:
+   it is not in the page, only in the file war_mods.txt, which is fetched when this one line says true. */
+window.__hsCombat = false;
+/* - Nothing is asked at the start: the game opens in the last mode, a new player in Traffic Run. An old stored 'battle' becomes 'run'.
+   - The card with the tiles opens from the garage's Mode button and from Menu > Drive > Game mode (window.__hsMode.open()).
+     Touch, mouse, keyboard (arrows, Enter, 1 / 2 / 3, Esc keeps the choice), controller (D-pad or stick, A chooses, B closes).
+   - The choice is stored in localStorage 'jk-mode' (run | free | race | battle); drive.html?mode=... wins over storage.
    - window.__hsMode = {get(), set(mode, quiet), on(fn), open(), isOpen(), q()} (q() = '&mode=...' for links).
    ES5, fail-soft: any error leaves the game as it was. */
 (function () {
   'use strict';
   var W = window, doc = document;
   if (W.__hsMode) return;
+  var MODES = W.__hsCombat ? ['run', 'free', 'race', 'battle'] : ['run', 'free', 'race'], NAME = { run: 'Traffic Run', free: 'Free drive', race: 'Race', battle: 'Battle' };
+  function ok(m) { return MODES.indexOf(m) >= 0; }
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
   function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
   var isDrive = !!(doc.getElementById('hud') || doc.getElementById('pad-l')) || /drive\.html/i.test(location.pathname);
   var q = null; try { q = new URLSearchParams(location.search).get('mode'); } catch (e) {}
-  var mode = lsGet('jk-mode');
-  if (mode !== 'free' && mode !== 'battle') mode = lsGet('jk-war') === '0' ? 'free' : (lsGet('jk-war') === '1' ? 'battle' : null);
-  var fromUrl = q === 'free' || q === 'battle';
-  if (fromUrl) { mode = q; ssSet('jk-mode-asked', '1'); }
+  /* people who chose Free roam before 4.0 chose "no enemies", not "no highway": everyone starts in Traffic Run once */
+  var mode = lsGet('jk-mode'); if (lsGet('jk-mode-v') !== '4') { if (!(W.__hsCombat && mode === 'battle')) mode = 'run'; lsSet('jk-mode-v', '4'); }
+  if (!ok(mode)) mode = 'run';
+  var fromUrl = ok(q); if (fromUrl) mode = q;
   function store(m) { lsSet('jk-mode', m); lsSet('jk-war', m === 'battle' ? '1' : '0'); }
-  if (mode) store(mode);
+  store(mode);
   var L = [], syncing = false;
   function emit() { for (var i = 0; i < L.length; i++) { try { L[i](mode); } catch (e) {} } paintPill(); }
   function warApi() { var w = W.__war; return w && w.core && w.setOn ? w : null; }
   function set(m, quiet) {
-    if (m !== 'free' && m !== 'battle') return mode;
-    var ch = m !== mode; mode = m; store(m); ssSet('jk-mode-asked', '1');
+    if (!ok(m)) return mode;
+    var ch = m !== mode; mode = m; store(m); 
     var w = warApi();
     if (w && w.on() !== (m === 'battle')) { syncing = true; try { w.setOn(m === 'battle', true); } catch (e) {} syncing = false; }
-    if (!quiet && W.__driveAddon && W.__driveAddon.say) try { W.__driveAddon.say(m === 'battle' ? 'Battle: the war zone is live' : 'Free roam: the peaceful desert'); } catch (e) {}
     if (ch) emit(); else paintPill();
     return mode;
   }
   /* the war core is the source of truth on drive.html once it is up: Menu / quick wheel toggles land here */
-  (function hook(n) {
+  if (W.__hsCombat) (function hook(n) {
     var w = warApi();
     if (!w) { if (n < 600) setTimeout(function () { hook(n + 1); }, 400); return; }
     if (mode && w.on() !== (mode === 'battle')) { syncing = true; try { w.setOn(mode === 'battle', true); } catch (e) {} syncing = false; }
-    w.onToggle(function (on) { var m = on ? 'battle' : 'free'; if (m === mode) return; mode = m; store(m); if (!syncing) emit(); });
+    w.onToggle(function (on) { var m = on ? 'battle' : (mode === 'battle' ? 'free' : mode); if (m === mode) return; mode = m; store(m); if (!syncing) emit(); });
   })(0);
 
   /* ---------------------------------------------------------------- the card */
@@ -4109,14 +4110,14 @@ body.clean .gsheet{display:none!important}
     '#hs-mode .hm-in{width:min(1080px,100%);max-height:100%;display:flex;flex-direction:column;gap:clamp(10px,2.4vh,22px)}' +
     '#hs-mode .hm-top{text-align:center}#hs-mode .hm-ey{display:block;font:700 12px/1 var(--font-d,"Arial Narrow",sans-serif);letter-spacing:.42em;color:var(--accent,#ffb400);text-transform:uppercase;margin-bottom:8px}' +
     '#hs-mode h1{margin:0;font:800 clamp(26px,4.4vw,46px)/1 var(--font-d,"Arial Narrow",sans-serif);letter-spacing:.08em;text-transform:uppercase}' +
-    '#hs-mode .hm-row{display:grid;grid-template-columns:1fr 1fr;gap:clamp(10px,2vw,22px);min-height:0}' +
+    '#hs-mode .hm-row{display:grid;grid-template-columns:repeat(' + MODES.length + ',minmax(0,1fr));gap:clamp(10px,2vw,22px);min-height:0}' +
     '#hs-mode .hm-t{position:relative;display:flex;flex-direction:column;text-align:left;padding:0;margin:0;border:2px solid rgba(255,255,255,.12);border-radius:20px;overflow:hidden;background:#101216;color:inherit;cursor:pointer;font:inherit;' +
     'transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease;min-height:0;outline:none}' +
     '#hs-mode .hm-t.f{border-color:var(--accent,#ffb400);box-shadow:0 0 0 4px rgba(255,180,0,.18),0 18px 50px rgba(0,0,0,.55);transform:translateY(-3px) scale(1.012)}' +
     '#hs-mode .hm-t:active{transform:scale(.985)}' +
     '#hs-mode .hm-art{position:relative;height:clamp(110px,28vh,290px);flex:0 0 auto;overflow:hidden}#hs-mode .hm-art svg{position:absolute;inset:0;width:100%;height:100%;display:block}' +
     '#hs-mode .hm-tx{padding:clamp(12px,2vh,20px) clamp(14px,2vw,24px) clamp(14px,2.4vh,24px);display:flex;flex-direction:column;gap:8px}' +
-    '#hs-mode .hm-tx b{font:800 clamp(24px,3.4vw,38px)/1 var(--font-d,"Arial Narrow",sans-serif);letter-spacing:.1em;text-transform:uppercase}' +
+    '#hs-mode .hm-tx b{font:800 clamp(20px,2.5vw,30px)/1 var(--font-d,"Arial Narrow",sans-serif);letter-spacing:.1em;text-transform:uppercase}' +
     '#hs-mode .hm-tx p{margin:0;color:#b9bec7;font-size:clamp(13px,1.5vw,15px);line-height:1.4}' +
     '#hs-mode .hm-tx ul{margin:2px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}' +
     '#hs-mode .hm-tx li{font:600 11.5px/1 var(--font-b,system-ui,sans-serif);letter-spacing:.06em;text-transform:uppercase;color:#d9dde3;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);border-radius:999px;padding:6px 10px}' +
@@ -4125,7 +4126,7 @@ body.clean .gsheet{display:none!important}
     '#hs-mode .hm-go{position:absolute;right:16px;bottom:16px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);transition:background .18s}' +
     '#hs-mode .hm-t.f .hm-go{background:var(--accent,#ffb400);border-color:transparent;color:#1a1200}' +
     '#hs-mode .hm-ft{text-align:center;color:#8d939c;font-size:12.5px;letter-spacing:.04em}#hs-mode .hm-ft kbd{font:inherit;color:#d9dde3}' +
-    '@media (orientation:portrait) and (max-width:700px){#hs-mode .hm-row{grid-template-columns:1fr}#hs-mode .hm-art{height:clamp(90px,17vh,190px)}#hs-mode .hm-tx{padding-bottom:18px;padding-right:66px}}' +
+    '@media (orientation:portrait) and (max-width:700px){#hs-mode .hm-row{grid-template-columns:1fr}#hs-mode .hm-art{height:clamp(56px,10.5vh,170px)}#hs-mode .hm-tx ul{display:none}#hs-mode .hm-tx{padding-bottom:18px;padding-right:66px}}' +
     '@media (max-height:520px){#hs-mode .hm-in{gap:8px}#hs-mode .hm-ey{margin-bottom:4px}#hs-mode h1{font-size:24px}#hs-mode .hm-art{height:clamp(70px,24vh,130px)}#hs-mode .hm-tx{padding:10px 14px 12px;gap:5px}#hs-mode .hm-tx ul{display:none}#hs-mode .hm-tx p{font-size:12.5px;padding-right:44px}#hs-mode .hm-go{width:38px;height:38px;right:12px;bottom:12px}#hs-mode .hm-ft{font-size:11.5px}}' +
     '#top button#hs-pill,button#hs-pill{display:inline-flex!important;align-items:center;justify-content:center;gap:8px;min-height:44px!important;padding:0 16px!important;border-radius:12px!important;border:1px solid rgba(255,255,255,.18)!important;background:rgba(10,11,14,.72)!important;color:#f2f3f5!important;font:700 13px/1 var(--font-d,"Arial Narrow",sans-serif)!important;letter-spacing:.16em!important;text-transform:uppercase!important;cursor:pointer;margin:0 0 8px!important;box-shadow:none!important;opacity:1!important}' +
     '@media (orientation:portrait) and (max-width:600px){#top button#hs-pill{position:fixed!important;left:calc(env(safe-area-inset-left,0px) + 16px);top:calc(env(safe-area-inset-top,0px) + 82px);min-height:40px!important;padding:0 14px!important;font-size:12px!important;z-index:5}}' +
@@ -4142,33 +4143,28 @@ body.clean .gsheet{display:none!important}
     '<path d="M0 160 C80 140 150 150 220 162 S340 146 400 156 V220 H0Z" fill="url(#hmD2)"/>' +
     '<path d="M196 150 L206 150 L262 220 L140 220Z" fill="#2a2622"/><path d="M200.5 156 L201.5 156 L203 172 L199 172Z M198 182 L204 182 L206 204 L196 204Z" fill="#f1d9a8" opacity=".85"/>' +
     '<g transform="translate(178 176)"><rect x="0" y="6" width="46" height="13" rx="4" fill="#15171b"/><rect x="8" y="0" width="26" height="10" rx="3" fill="#15171b"/><rect x="10" y="2" width="22" height="5" rx="2" fill="#ffcf7a" opacity=".35"/><circle cx="10" cy="20" r="6" fill="#0b0c0e"/><circle cx="36" cy="20" r="6" fill="#0b0c0e"/><rect x="1" y="10" width="5" height="3" rx="1" fill="#ff5a2a"/><rect x="40" y="10" width="5" height="3" rx="1" fill="#ff5a2a"/></g></svg>';
-  var ART_BATTLE = '<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs>' +
-    '<linearGradient id="hmB1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a0b0b"/><stop offset=".6" stop-color="#7a1c10"/><stop offset="1" stop-color="#e2541f"/></linearGradient>' +
-    '<radialGradient id="hmF" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffe2a0"/><stop offset=".35" stop-color="#ff7a24"/><stop offset="1" stop-color="#ff7a24" stop-opacity="0"/></radialGradient>' +
-    '<linearGradient id="hmSm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c0c0e" stop-opacity=".9"/><stop offset="1" stop-color="#3a2a24" stop-opacity=".2"/></linearGradient></defs>' +
-    '<rect width="400" height="220" fill="url(#hmB1)"/>' +
-    '<path d="M60 30 C40 60 90 80 70 120 L120 120 C110 90 140 60 110 30Z" fill="url(#hmSm)"/><path d="M250 0 C230 40 290 60 260 120 L320 120 C300 80 330 40 300 0Z" fill="url(#hmSm)" opacity=".8"/>' +
-    '<path d="M0 150 V112 H22 V96 H40 V120 H58 V78 L66 70 L74 78 V122 H92 V104 H118 V140 H134 V88 L150 84 V132 H170 V110 H196 V128 H214 V60 L226 52 V70 L238 66 V132 H262 V100 H282 V122 H300 V82 H322 V118 H342 V96 H366 V124 H384 V108 H400 V150Z" fill="#0d0d10"/>' +
-    '<circle cx="232" cy="112" r="40" fill="url(#hmF)" opacity=".9"/><circle cx="70" cy="120" r="26" fill="url(#hmF)" opacity=".7"/>' +
-    '<path d="M0 150 C80 140 150 146 220 152 S340 142 400 148 V220 H0Z" fill="#2a1a14"/><path d="M0 176 C90 164 170 172 240 178 S350 168 400 174 V220 H0Z" fill="#3b261b"/>' +
-    '<g stroke="#ffd27a" stroke-width="2" stroke-linecap="round" opacity=".9"><path d="M30 200 L120 140"/><path d="M60 214 L150 156" opacity=".6"/><path d="M380 70 L330 96"/></g>' +
-    '<g transform="translate(330 40)" fill="#0d0d10"><path d="M0 8 L22 6 L30 0 L32 6 L44 7 L32 10 L30 16 L22 10 L0 9Z"/></g>' +
-    '<g transform="translate(200 120)" fill="none" stroke="#fff" stroke-width="2" opacity=".75"><circle r="20"/><path d="M0 -30 V-12 M0 12 V30 M-30 0 H-12 M12 0 H30"/></g></svg>';
+  /* traffic seen from behind on a wide road; a finish line between two cars */
+  var ART_RUN = '<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="hmR1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1524"/><stop offset="1" stop-color="#d9733a"/></linearGradient></defs>' +
+    '<rect width="400" height="110" fill="url(#hmR1)"/><path d="M0 110 V84 H18 V70 H34 V92 H52 V58 H62 V96 H86 V76 H104 V100 H130 V88 H150 V104 H250 V90 H270 V66 H282 V98 H306 V54 H316 V92 H340 V74 H360 V98 H384 V82 H400 V110Z" fill="#141a26"/><rect y="108" width="400" height="112" fill="#1b1d22"/>' +
+    '<path d="M196 108 L204 108 L460 220 L-60 220Z" fill="#26292f"/><g stroke="#e8e8e2" stroke-width="2.4" stroke-dasharray="14 12" opacity=".8"><path d="M199 110 L98 220"/><path d="M201 110 L302 220"/></g><path d="M196 108 L-60 220M204 108 L460 220" stroke="#ffb400" stroke-width="2"/>' +
+    '<g fill="#0c0d10"><path d="M150 150 h34 l3 12 v10 h-40 v-10z"/><path d="M262 168 h50 l5 17 v15 h-60 v-15z"/><path d="M205 126 h16 l2 6 v5 h-20 v-5z"/></g><g fill="#ff3b28"><rect x="148" y="160" width="8" height="3"/><rect x="178" y="160" width="8" height="3"/><rect x="259" y="183" width="12" height="4"/><rect x="303" y="183" width="12" height="4"/><rect x="204" y="131" width="4" height="2"/><rect x="218" y="131" width="4" height="2"/></g></svg>';
+  var ART_RACE = '<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="hmQ1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#122a3a"/><stop offset="1" stop-color="#e2a860"/></linearGradient></defs><rect width="400" height="120" fill="url(#hmQ1)"/>' +
+    '<path d="M0 118 C80 88 150 104 210 112 S330 90 400 108 V220 H0Z" fill="#8a4c22"/><path d="M190 112 L212 112 L420 220 L-20 220Z" fill="#26292f"/><g fill="#f1f1ea"><path d="M164 126h12v5h-12zM188 126h12v5h-12zM212 126h12v5h-12zM236 126h8v5h-8zM174 131h13v5h-13zM199 131h13v5h-13zM224 131h13v5h-13z"/></g>' +
+    '<g stroke="#e9ecef" stroke-width="3"><path d="M148 130V60M254 130V60"/></g><rect x="148" y="58" width="106" height="16" fill="#ffb400"/><g fill="#0c0d10"><path d="M96 168 h52 l5 16 v16 h-62 v-16z"/><path d="M226 154 h44 l4 14 v13 h-52 v-13z"/></g><g fill="#ff3b28"><rect x="93" y="183" width="12" height="4"/><rect x="139" y="183" width="12" height="4"/><rect x="224" y="167" width="10" height="3"/><rect x="262" y="167" width="10" height="3"/></g></svg>';
+  var ART_BATTLE = W.__hsCombat ? '<svg viewBox="0 0 400 220"><rect width="400" height="220" fill="#7a1c10"/></svg>' : '';
   function addCss() { if (doc.getElementById('hs-mode-css')) return; var st = doc.createElement('style'); st.id = 'hs-mode-css'; st.textContent = css; (doc.head || doc.documentElement).appendChild(st); }
+  var TILES = { run: [ART_RUN, 'The highway, dense traffic, high speed. Close passes score, a crash loses it.', ['Close passes', 'Combo', 'Best of the day']], free: [ART_FREE, 'Desert, city, mountains and planes at your own pace. No score on screen.', ['Explore', 'Dunes', 'Planes']], race: [ART_RACE, 'Sprints on the highway or across the dunes, against friends or your own best.', ['Rolling start', 'Live gap', 'Ghost of your best']], battle: [ART_BATTLE, 'The war zone.', []] };
   var ui = null, foc = 0, openNow = false, onPick = null, padPrev = [], padT = 0, raf = 0;
   function build() {
     if (ui) return ui;
     addCss();
     var o = doc.createElement('div'); o.id = 'hs-mode'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'hs-mode-h');
     o.innerHTML = '<div class="hm-in"><div class="hm-top"><span class="hm-ey">HELLSAND</span><h1 id="hs-mode-h">Choose how you play</h1></div><div class="hm-row">' +
-      '<button type="button" class="hm-t" data-m="free"><div class="hm-art">' + ART_FREE + '</div><div class="hm-tx"><b>Free roam</b><p>Drive, tune and explore the desert and the city at your own pace. Nothing hunts you.</p>' +
-      '<ul><li>No enemies</li><li>No weapons</li><li>Lightest on the device</li></ul></div><i class="hm-last">Last played</i><span class="hm-go">' + ARROW + '</span></button>' +
-      '<button type="button" class="hm-t" data-m="battle"><div class="hm-art">' + ART_BATTLE + '</div><div class="hm-tx"><b>Battle</b><p>The war zone: zombies, raider convoys, jets with tracking missiles, guns on your car, a squad and loot.</p>' +
-      '<ul><li>Zombies and raiders</li><li>Jets and missiles</li><li>Weapons and loot</li></ul></div><i class="hm-last">Last played</i><span class="hm-go">' + ARROW + '</span></button>' +
-      '</div><div class="hm-ft">Switch any time: ' + (isDrive ? 'Menu, Drive, Game mode, or the quick wheel' : 'the mode button at the top, or Menu in the game') + '</div></div>';
+      MODES.map(function (m) { var t = TILES[m]; return '<button type="button" class="hm-t" data-m="' + m + '"><div class="hm-art">' + t[0] + '</div><div class="hm-tx"><b>' + NAME[m] + '</b><p>' + t[1] + '</p><ul>' + t[2].map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul></div><i class="hm-last">Now</i><span class="hm-go">' + ARROW + '</span></button>'; }).join('') +
+      '</div><div class="hm-ft">Switch any time: ' + (isDrive ? 'Menu, Drive, Game mode' : 'the mode button at the top, or Menu in the game') + '</div></div>';
     (doc.body || doc.documentElement).appendChild(o);
     var t = o.querySelectorAll('.hm-t');
-    ui = { o: o, t: [t[0], t[1]] };
+    ui = { o: o, t: [].slice.call(t) };
     ui.t.forEach(function (b, i) {
       b.addEventListener('click', function (e) { e.stopPropagation(); choose(i); });
       b.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') focus(i); });
@@ -4177,9 +4173,9 @@ body.clean .gsheet{display:none!important}
     o.addEventListener('pointerdown', function (e) { e.stopPropagation(); }, true);
     return ui;
   }
-  function focus(i) { foc = i; if (!ui) return; ui.t[0].classList.toggle('f', i === 0); ui.t[1].classList.toggle('f', i === 1); }
+  function focus(i) { foc = (i + MODES.length) % MODES.length; if (!ui) return; ui.t.forEach(function (b, j) { b.classList.toggle('f', j === foc); }); }
   function choose(i) {
-    var m = i ? 'battle' : 'free';
+    var m = MODES[i] || mode;
     set(m, !isDrive || !(W.__driveAddon && W.__driveAddon.ready));
     close();
     var f = onPick; onPick = null; if (f) try { f(m); } catch (e) {}
@@ -4187,7 +4183,7 @@ body.clean .gsheet{display:none!important}
   function open(cb) {
     try {
       build(); onPick = cb || null; openNow = true;
-      var cur = mode === 'battle' ? 1 : 0; ui.t[0].classList.toggle('last', !!mode && cur === 0); ui.t[1].classList.toggle('last', !!mode && cur === 1);
+      var cur = Math.max(0, MODES.indexOf(mode)); ui.t.forEach(function (b, j) { b.classList.toggle('last', j === cur); });
       focus(cur); ui.o.classList.add('on'); void ui.o.offsetWidth; ui.o.classList.add('vis');
       doc.body && doc.body.classList.add('hs-mode-open');
       padPrev = []; padT = performance.now() + 350; if (!raf) raf = requestAnimationFrame(padLoop);
@@ -4200,12 +4196,12 @@ body.clean .gsheet{display:none!important}
   /* keyboard: only while open, swallowed so the game does not drive */
   W.addEventListener('keydown', function (e) {
     if (!openNow) return; var k = e.key, h = true;
-    if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'a' || k === 'A') focus(0);
-    else if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'd' || k === 'D') focus(1);
-    else if (k === 'Tab') focus(foc ? 0 : 1);
+    if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'a' || k === 'A') focus(foc - 1);
+    else if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'd' || k === 'D') focus(foc + 1);
+    else if (k === 'Tab') focus(foc + 1);
     else if (k === 'Enter' || k === ' ') choose(foc);
-    else if (k === '1') choose(0); else if (k === '2') choose(1);
-    else if (k === 'Escape') choose(mode === 'battle' ? 1 : 0);
+    else if (/^[1-4]$/.test(k) && MODES[k - 1]) choose(k - 1);
+    else if (k === 'Escape') { onPick = null; close(); }
     else h = false;
     if (h) { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); }
   }, true);
@@ -4220,13 +4216,13 @@ body.clean .gsheet{display:none!important}
     var cur = { a: pr(0), b: pr(1), l: pr(14) || pr(12) || ax[0] < -.6 || ax[1] < -.6, r: pr(15) || pr(13) || ax[0] > .6 || ax[1] > .6 };
     var P = padPrev; padPrev = cur;
     if (now < padT) return;
-    if (cur.l && !P.l) focus(0); if (cur.r && !P.r) focus(1);
-    if (cur.a && P.a === false) choose(foc); else if (cur.b && P.b === false) choose(mode === 'battle' ? 1 : 0);
+    if (cur.l && !P.l) focus(foc - 1); if (cur.r && !P.r) focus(foc + 1);
+    if (cur.a && P.a === false) choose(foc); else if (cur.b && P.b === false) { onPick = null; close(); }
   }
 
   /* ---------------------------------------------------------------- garage: top-bar button, link parameter, weapons follow the mode */
   var pill = null;
-  function label() { return mode === 'battle' ? 'Battle' : 'Free roam'; }
+  function label() { return NAME[mode] || NAME.run; }
   function paintPill() {
     if (pill) { pill.innerHTML = '<i>Mode</i> ' + label(); pill.setAttribute('aria-label', 'Game mode: ' + label() + '. Change it'); }
     var dr = doc.getElementById('b-drive'), sp = dr && dr.querySelector('span');
@@ -4245,21 +4241,22 @@ body.clean .gsheet{display:none!important}
     doc.addEventListener('click', function (e) {
       var a = e.target && e.target.closest ? e.target.closest('a[href*="drive.html"]') : null; if (!a) return;
       var h = a.getAttribute('href') || ''; h = h.replace(/([?&])mode=[a-z]+&?/, '$1').replace(/[?&]$/, '');
-      a.setAttribute('href', h + (h.indexOf('?') >= 0 ? '&' : '?') + 'mode=' + (mode || 'free'));
+      a.setAttribute('href', h + (h.indexOf('?') >= 0 ? '&' : '?') + 'mode=' + (mode || 'run'));
     }, false);
     (function lbl(n) { var dr = doc.getElementById('b-drive'); if (dr && dr.querySelector('span')) paintPill(); else if (n < 120) setTimeout(function () { lbl(n + 1); }, 250); })(0);
   }
 
-  W.__hsMode = { get: function () { return mode || 'free'; }, set: set, on: function (f) { L.push(f); }, open: open, isOpen: function () { return openNow; },
-    q: function () { return '&mode=' + (mode || 'free'); }, asked: function () { return !!ssGet('jk-mode-asked'); } };
+  W.__hsMode = { get: function () { return mode || 'run'; }, set: set, on: function (f) { L.push(f); }, open: open, isOpen: function () { return openNow; },
+    q: function () { return '&mode=' + (mode || 'run'); }, asked: function () { return true; } };
 
   function start() {
     try {
       addCss(); if (doc.body) paintPill();
       if (!isDrive) garage();
-      if (!fromUrl && !ssGet('jk-mode-asked')) open();
     } catch (e) {}
   }
+  /* the shelf: only read when the switch above is true */
+  if (W.__hsCombat) fetch('war_mods.txt').then(function (r) { return r.text(); }).then(function (t) { t.split('/*@@war-mod@@').slice(1).forEach(function (x) { var i = x.indexOf('*/'), where = x.slice(0, i).trim().split(' ')[0]; if (where === 'garage' && isDrive || where === 'drive' && !isDrive) return; var sc = doc.createElement('script'); sc.textContent = x.slice(i + 2); (doc.body || doc.documentElement).appendChild(sc); }); }).catch(function (e) { console.warn('war', e); });
   if (doc.body) start(); else doc.addEventListener('DOMContentLoaded', start);
 })();
 
@@ -5035,6 +5032,7 @@ function camKind(){
 }
 function step(dt,info){
   W.__sndK=1;W.__sndV=1;
+  var qk=info&&W.__quadCar&&W.__quadCar(info.id);if(qk){W.__sndK=qk.sndK;W.__sndV=qk.sndV;}   /* quads and buggies: the recorded engine bank at their firing rate */
   var sn=sndObj(),ctx=sn&&sn.ctx;
   A45.stats.state=ctx?ctx.state:'none';
   if(!ctx||!gest||ctx.state!=='running')return;
@@ -8372,370 +8370,6 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
 
 </script>
 <script>
-/* war_parts.js: HELLSAND weapon parts for the cars (garage page and driving game). Standalone, ES5, one global.
-   window.__warParts = {
-     list(carId)                -> [{id, name, slot, desc, stats:{damage, rate, range, ammo, reload, splash, weight}}]
-                                   (parts that fit that car; one part per slot: 'turret', 'pods', 'front')
-     slots                      -> {turret:'Turret', pods:'Rocket pods', front:'Front'}
-     get(partId)                -> the part record (or null)
-     mount(carId, slot)         -> {p:[x,y,z]} the mount point in the car's model frame
-     build(partId, carId, THREE)-> THREE.Group in the car's MODEL frame (x = car left, y = up from the ground at stock ride
-                                   height, z = forward; the same frame as the car's 'body' node / the Jeep's 'jeep' node and
-                                   window.__UPGVIS.FIT). Add it to that node and it sits on its mount.
-                                   group.userData: {war:true, part, slot, car, yaw, pitch, spin, muzzles:[Object3D], flashes:[Mesh]}
-                                   yaw (turns about y) / pitch (about x, - = up, three.js convention) / spin (minigun barrels,
-                                   about z) may be null.
-                                   THREE: the three.js namespace, or {Group, Mesh, Geo/BufferGeometry, Attr/BufferAttribute,
-                                   Mat/MeshStandardMaterial}. Geometries and materials are shared between builds: do not dispose.
-     loadout(carId)             -> stored part ids for that car (localStorage 'jk-loadout-<carId>', JSON array)
-     save(carId, ids)           -> stores it (one part per slot kept, unknown ids dropped)
-   }
-   Geometry is non-indexed (so the destruction module never splits it). No logos, no markings. */
-(function (root) {
-  'use strict';
-  if (root.__warParts) return;
-  var CARS = ['jk', 'a220', 'raptor', 'tremor', 'rav4', 't2', 'y60','lc79','fj','d110','gw'];
-  var SLOTS = { turret: 'Turret', pods: 'Rocket pods', front: 'Front' };
-  var PARTS = [
-    { id: 'w_mg', name: 'Roof machine gun', slot: 'turret', desc: 'Heavy machine gun on a ring mount with a gun shield. Long reach, steady fire.',
-      stats: { damage: 18, rate: 550, range: 450, ammo: 200, reload: 3.5, splash: 0, weight: 62 }, gun: 'mg' },
-    { id: 'w_minigun', name: 'Minigun', slot: 'turret', desc: 'Six spinning barrels. Shreds hordes at close range; eats ammo.',
-      stats: { damage: 9, rate: 2400, range: 360, ammo: 600, reload: 5, splash: 0, weight: 85 }, gun: 'mini' },
-    { id: 'w_gl', name: 'Grenade launcher', slot: 'turret', desc: 'Automatic grenade launcher. Lobbed rounds that blow up groups.',
-      stats: { damage: 120, rate: 240, range: 320, ammo: 32, reload: 4, splash: 6, weight: 70 }, gun: 'gl' },
-    { id: 'w_rockets', name: 'Rocket pods', slot: 'pods', desc: 'Two seven-shot pods on the roof. Fires straight ahead in quick pairs.',
-      stats: { damage: 220, rate: 360, range: 650, ammo: 14, reload: 6, splash: 7, weight: 90 } },
-    { id: 'w_ram', name: 'Spiked ram', slot: 'front', desc: 'Steel push bar with spikes. Ramming hits harder and the front takes less damage.',
-      stats: { damage: 60, rate: 0, range: 0, ammo: 0, reload: 0, splash: 0, weight: 55 } },
-    { id: 'w_blade', name: 'Plough blade', slot: 'front', desc: 'V blade that throws zombies and wrecks aside.',
-      stats: { damage: 45, rate: 0, range: 0, ammo: 0, reload: 0, splash: 0, weight: 75 } }
-  ];
-  var BY = {}; PARTS.forEach(function (p) { BY[p.id] = p; });
-  /* mounts, measured from each car model (model frame, metres) */
-  var MNT = {
-    d110:   { turret: [0, 2.005, -0.75], pods: { x: 0.5, y: 2.0, z: -0.1 }, front: { z: 2.1, y0: 0.55, y1: 1.12, w: 0.86, k: 0.04 } },
-    gw:     { turret: [0, 1.945, -0.95], pods: { x: 0.55, y: 1.94, z: -0.1 }, front: { z: 2.28, y0: 0.46, y1: 1.12, w: 0.9, k: 0.08 } },
-    jk:     { turret: [0, 1.845, -0.42], pods: { x: 0.54, y: 1.84, z: 0.02 }, front: { z: 2.17, y0: 0.56, y1: 1.0, w: 0.86, k: 0.03 } },
-    a220:   { turret: [0, 1.428, -0.45], pods: { x: 0.44, y: 1.40, z: -0.05 }, front: { z: 2.33, y0: 0.24, y1: 0.74, w: 0.8, k: 0.26 } },
-    tremor: { turret: [0, 0.91, -2.14], ped: 1, pods: { x: 0.44, y: 1.99, z: -0.2 }, front: { z: 2.86, y0: 0.47, y1: 1.24, w: 0.99, k: 0.08 } },
-    raptor: { turret: [0, 0.86, -1.95], ped: 1, pods: { x: 0.40, y: 1.85, z: -0.18 }, front: { z: 2.6, y0: 0.46, y1: 1.16, w: 0.9, k: 0.08 } },
-    rav4:   { turret: [0, 1.665, -0.62], pods: { x: 0.50, y: 1.68, z: -0.12 }, front: { z: 2.32, y0: 0.32, y1: 0.98, w: 0.84, k: 0.18 } },
-    t2:     { turret: [0, 1.80, -0.72], pods: { x: 0.56, y: 1.80, z: -0.2 }, front: { z: 2.4, y0: 0.42, y1: 1.12, w: 0.9, k: 0.1 } },
-    lc79:   { turret: [0, 0.85, -1.5], ped: 1, pods: { x: 0.5, y: 1.955, z: 0.05 }, front: { z: 2.46, y0: 0.5, y1: 1.08, w: 0.9, k: 0.05 } },
-    fj:     { turret: [0, 1.835, -0.8], pods: { x: 0.5, y: 1.835, z: -0.1 }, front: { z: 2.23, y0: 0.48, y1: 1.14, w: 0.9, k: 0.1 } },
-    y60:    { turret: [0, 1.83, -0.75], pods: { x: 0.55, y: 1.92, z: -0.1 }, front: { z: 2.36, y0: 0.46, y1: 1.08, w: 0.92, k: 0.05 } }
-  };
-
-  /* ------------------------------------------------------------------ geometry builder (non-indexed, explicit normals) */
-  function G() { this.p = []; this.n = []; }
-  G.prototype.v = function (x, n) { this.p.push(x[0], x[1], x[2]); this.n.push(n[0], n[1], n[2]); };
-  G.prototype.t = function (a, b, c, na, nb, nc) { this.v(a, na); this.v(b, nb || na); this.v(c, nc || na); };
-  function nz(a) { var l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
-  function crs(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-  /* placement: origin o and basis (u, v, w) = where local x, y, z go */
-  function X(o, u, v, w) { return { o: o, u: u || [1, 0, 0], v: v || [0, 1, 0], w: w || [0, 0, 1] }; }
-  function XR(o, rx, ry, rz) { /* R = Ry * Rx * Rz */
-    var cx = Math.cos(rx || 0), sx = Math.sin(rx || 0), cy = Math.cos(ry || 0), sy = Math.sin(ry || 0), cz = Math.cos(rz || 0), sz = Math.sin(rz || 0);
-    function r(p) { var x = p[0] * cz - p[1] * sz, y = p[0] * sz + p[1] * cz, z = p[2]; var y2 = y * cx - z * sx, z2 = y * sx + z * cx; return [x * cy + z2 * sy, y2, -x * sy + z2 * cy]; }
-    return X(o, r([1, 0, 0]), r([0, 1, 0]), r([0, 0, 1]));
-  }
-  function XB(a, b) { /* local z from a to b */
-    var w = nz([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), up = Math.abs(w[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], u = nz(crs(up, w)), v = crs(w, u);
-    return X(a, u, v, w);
-  }
-  function ap(f, x, y, z) { return [f.o[0] + f.u[0] * x + f.v[0] * y + f.w[0] * z, f.o[1] + f.u[1] * x + f.v[1] * y + f.w[1] * z, f.o[2] + f.u[2] * x + f.v[2] * y + f.w[2] * z]; }
-  function an(f, x, y, z) { return nz([f.u[0] * x + f.v[0] * y + f.w[0] * z, f.u[1] * x + f.v[1] * y + f.w[1] * z, f.u[2] * x + f.v[2] * y + f.w[2] * z]); }
-  /* extrude a convex profile [[x,y]...] along local z from z0 to z1 (z1 > z0); s0/s1 scale the profile at each end */
-  function ext(g, f, prof, z0, z1, smooth, s0, s1, noCap0, noCap1) {
-    var n = prof.length, i, ar = 0, P = prof;
-    for (i = 0; i < n; i++) { var a = P[i], b = P[(i + 1) % n]; ar += a[0] * b[1] - b[0] * a[1]; }
-    if (ar < 0) P = P.slice().reverse();
-    s0 = s0 === undefined ? 1 : s0; s1 = s1 === undefined ? 1 : s1;
-    var en = [], dz = z1 - z0, tl = (s0 - s1) / (dz || 1); /* taper: side normals lean towards +z by r * tl */
-    for (i = 0; i < n; i++) { var p = P[i], q = P[(i + 1) % n]; var dx = q[0] - p[0], dy = q[1] - p[1], l = Math.sqrt(dx * dx + dy * dy) || 1; en.push([dy / l, -dx / l]); }
-    for (i = 0; i < n; i++) {
-      var A = P[i], B = P[(i + 1) % n], e = en[i], ep = en[(i + n - 1) % n], eq = en[(i + 1) % n], na, nb;
-      if (smooth) {
-        var ma = nz([e[0] + ep[0], e[1] + ep[1], 0]), mb = nz([e[0] + eq[0], e[1] + eq[1], 0]);
-        na = an(f, ma[0], ma[1], tl * (ma[0] * A[0] + ma[1] * A[1])); nb = an(f, mb[0], mb[1], tl * (mb[0] * B[0] + mb[1] * B[1]));
-      } else { na = nb = an(f, e[0], e[1], tl * (e[0] * (A[0] + B[0]) / 2 + e[1] * (A[1] + B[1]) / 2)); }
-      var a0 = ap(f, A[0] * s0, A[1] * s0, z0), b0 = ap(f, B[0] * s0, B[1] * s0, z0), b1 = ap(f, B[0] * s1, B[1] * s1, z1), a1 = ap(f, A[0] * s1, A[1] * s1, z1);
-      g.t(a0, b0, b1, na, nb, nb); g.t(a0, b1, a1, na, nb, na);
-    }
-    var cx = 0, cy = 0; for (i = 0; i < n; i++) { cx += P[i][0] / n; cy += P[i][1] / n; }
-    var up = an(f, 0, 0, 1), dn = [-up[0], -up[1], -up[2]];
-    for (i = 0; i < n; i++) {
-      var C = P[i], D = P[(i + 1) % n];
-      if (!noCap1 && s1 > 0) g.t(ap(f, cx * s1, cy * s1, z1), ap(f, C[0] * s1, C[1] * s1, z1), ap(f, D[0] * s1, D[1] * s1, z1), up);
-      if (!noCap0 && s0 > 0) g.t(ap(f, cx * s0, cy * s0, z0), ap(f, D[0] * s0, D[1] * s0, z0), ap(f, C[0] * s0, C[1] * s0, z0), dn);
-    }
-  }
-  /* triangle wound so that its face points along n */
-  function tw(g, a, b, c, n) { var cr = crs([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]); if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] < 0) g.t(a, c, b, n); else g.t(a, b, c, n); }
-  function circ(r, n, a0) { var o = []; for (var i = 0; i < n; i++) { var a = (a0 || 0) + i / n * Math.PI * 2; o.push([Math.cos(a) * r, Math.sin(a) * r]); } return o; }
-  function rect(w, h, c) { /* chamfered rectangle (c = chamfer) */
-    var x = w / 2, y = h / 2; c = Math.min(c || 0, x * 0.9, y * 0.9);
-    return c ? [[-x + c, -y], [x - c, -y], [x, -y + c], [x, y - c], [x - c, y], [-x + c, y], [-x, y - c], [-x, -y + c]] : [[-x, -y], [x, -y], [x, y], [-x, y]];
-  }
-  /* box centred at c (in frame f), size s, chamfer ch */
-  function box(g, f, c, s, ch) { var f2 = X(ap(f, c[0], c[1], c[2]), f.u, f.v, f.w); ext(g, f2, rect(s[0], s[1], ch), -s[2] / 2, s[2] / 2, false); }
-  function cyl(g, f, r, z0, z1, seg, r1) { ext(g, f, circ(r, seg || 14), z0, z1, true, 1, r1 === undefined ? 1 : r1 / r); }
-  function tube(g, a, b, r, seg) { var f = XB(a, b), L = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2) + Math.pow(b[2] - a[2], 2)); cyl(g, f, r, 0, L, seg || 10); }
-  /* cylinder standing on y (axis up) */
-  function YUP(o) { return X(o, [1, 0, 0], [0, 0, -1], [0, 1, 0]); }
-  function XAX(o) { return X(o, [0, 0, -1], [0, 1, 0], [1, 0, 0]); }
-
-  /* ------------------------------------------------------------------ three.js glue */
-  var TC = []; /* [{T, K, mats, geos}] */
-  function tk(T) {
-    for (var i = 0; i < TC.length; i++) if (TC[i].T === T) return TC[i];
-    var K = { Group: T.Group, Mesh: T.Mesh, Geo: T.BufferGeometry || T.Geo, Attr: T.BufferAttribute || T.Attr, Mat: T.MeshStandardMaterial || T.Mat, Obj: T.Object3D || T.Group };
-    var e = { T: T, K: K, mats: {}, geos: {} }; TC.push(e); return e;
-  }
-  var MATS = {
-    gun:    { color: 0x26282a, metalness: 0.65, roughness: 0.42 },
-    dark:   { color: 0x141516, metalness: 0.3, roughness: 0.7 },
-    steel:  { color: 0x74767a, metalness: 0.45, roughness: 0.45 },
-    armour: { color: 0x6e6449, metalness: 0.25, roughness: 0.72 },
-    olive:  { color: 0x4a4d33, metalness: 0.2, roughness: 0.75 },
-    brass:  { color: 0x9a7633, metalness: 0.85, roughness: 0.35 },
-    tip:    { color: 0x8c8f80, metalness: 0.4, roughness: 0.5 },
-    flash:  { color: 0x000000, emissive: 0xffb347, emissiveIntensity: 3, transparent: true, opacity: 0.9, depthWrite: false, blending: 2, toneMapped: false }
-  };
-  function mat(e, k) {
-    if (e.mats[k]) return e.mats[k];
-    var m = new e.K.Mat(), o = MATS[k];
-    for (var q in o) { if (q === 'color' || q === 'emissive') m[q].setHex(o[q]); else m[q] = o[q]; }
-    if (k === 'flash') m.side = 2;
-    if (m.isMeshPhysicalMaterial) { m.clearcoat = 0; m.transmission = 0; }
-    m.name = 'war_' + k; e.mats[k] = m; return m;
-  }
-  function geo(e, g) {
-    var G2 = new e.K.Geo();
-    G2.setAttribute('position', new e.K.Attr(new Float32Array(g.p), 3));
-    G2.setAttribute('normal', new e.K.Attr(new Float32Array(g.n), 3));
-    G2.computeBoundingSphere(); G2.computeBoundingBox();
-    return G2;
-  }
-  /* a part under construction: nodes (name -> Group), per node per material one builder */
-  function Kit(e, key) { this.e = e; this.key = key; this.nodes = {}; this.bs = []; this.cached = !!e.geos[key + '#done']; }
-  Kit.prototype.node = function (name, parent, pos) {
-    var n = new this.e.K.Group(); n.name = 'war_' + name; if (pos) n.position.set(pos[0], pos[1], pos[2]);
-    (parent ? this.nodes[parent] : this.root).add(n); this.nodes[name] = n; return n;
-  };
-  Kit.prototype.g = function (node, mk) {
-    for (var i = 0; i < this.bs.length; i++) if (this.bs[i].node === node && this.bs[i].mk === mk) return this.bs[i].g;
-    var b = { node: node, mk: mk, g: new G() }; this.bs.push(b); return b.g;
-  };
-  Kit.prototype.finish = function () {
-    var e = this.e, self = this;
-    this.bs.forEach(function (b) {
-      if (!b.g.p.length) return;
-      var gk = self.key + '|' + b.node + '|' + b.mk, G2 = e.geos[gk] || (e.geos[gk] = geo(e, b.g));
-      var m = new e.K.Mesh(G2, mat(e, b.mk)); m.name = 'war_' + b.node + '_' + b.mk; m.castShadow = true; m.receiveShadow = true;
-      self.nodes[b.node].add(m);
-    });
-  };
-  /* muzzle: an empty node at the barrel end plus a flash mesh (hidden); flash points along +z */
-  function muzzle(k, node, at, size) {
-    var o = new k.e.K.Obj(); o.name = 'war_muzzle'; o.position.set(at[0], at[1], at[2]); k.nodes[node].add(o); k.mz.push(o);
-    var e = k.e, key = 'flash' + size, G2 = e.geos[key];
-    if (!G2) {
-      var fl = new G(), s = size || 1;
-      for (var i = 0; i < 3; i++) { /* three crossed blades */
-        var a = i / 3 * Math.PI, c = Math.cos(a) * 0.09 * s, d = Math.sin(a) * 0.09 * s, L = 0.36 * s, n = nz([-d, c, 0.0001]);
-        fl.t([c, d, 0], [-c, -d, 0], [0, 0, L], n);
-      }
-      ext(fl, X([0, 0, 0]), circ(0.05 * s, 8), 0, 0.16 * s, true, 1, 0.3, true, true);
-      G2 = e.geos[key] = geo(e, fl);
-    }
-    var m = new e.K.Mesh(G2, mat(e, 'flash')); m.name = 'war_flash'; m.visible = false; m.frustumCulled = false; m.renderOrder = 5; m.castShadow = false; m.receiveShadow = false;
-    o.add(m); k.fl.push(m);
-    return o;
-  }
-
-  /* ------------------------------------------------------------------ the parts */
-  /* turret ring and base on a roof (or a pedestal in a pickup bed); returns the height of the ring top */
-  function base(k, id, M) {
-    var gb = k.g('root', 'gun'), gd = k.g('root', 'dark'), f = X([0, 0, 0]);
-    if (M.ped) { /* bed pedestal: floor plate, post, braces */
-      box(gb, f, [0, 0.015, 0], [0.62, 0.03, 0.62], 0.02);
-      cyl(gb, YUP([0, 0.03, 0]), 0.09, 0, 0.62, 16);
-      [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(function (s) { tube(gb, [s[0] * 0.27, 0.03, s[1] * 0.27], [s[0] * 0.07, 0.45, s[1] * 0.07], 0.022, 8); });
-      cyl(gd, YUP([0, 0.62, 0]), 0.27, 0, 0.06, 28, 0.255);
-      cyl(gb, YUP([0, 0.6, 0]), 0.29, 0, 0.03, 28);
-      return 0.68;
-    }
-    /* roof: four feet, two side rails, two cross rails, the ring */
-    var w = id === 'a220' ? 0.3 : 0.34;
-    [1, -1].forEach(function (sx) {
-      box(gb, f, [sx * w, 0.05, 0], [0.05, 0.035, 0.74], 0.008);
-      [0.3, -0.3].forEach(function (z) { box(gd, f, [sx * w, 0.012, z], [0.07, 0.05, 0.09], 0.01); });
-    });
-    [0.18, -0.18].forEach(function (z) { box(gb, f, [0, 0.075, z], [w * 2 + 0.05, 0.03, 0.05], 0.008); });
-    cyl(gd, YUP([0, 0.09, 0]), 0.27, 0, 0.05, 28, 0.255);
-    cyl(gb, YUP([0, 0.085, 0]), 0.29, 0, 0.025, 28);
-    return 0.14;
-  }
-  function shield(k, node, w, h, y, z) { /* bent gun shield: centre panel with a gun slot, two angled wings */
-    var g = k.g(node, 'armour'), t = 0.016, sw = w * 0.3, fc = X([0, y, z]);
-    box(g, fc, [-w * 0.3, 0, 0], [w * 0.28, h, t]);
-    box(g, fc, [w * 0.3, 0, 0], [w * 0.28, h, t]);
-    box(g, fc, [0, -h * 0.32, 0], [w * 0.33, h * 0.36, t]);
-    box(g, fc, [0, h * 0.38, 0], [w * 0.33, h * 0.24, t]);
-    [1, -1].forEach(function (s) {
-      var ang = 0.55, hx = w * 0.44, cx = s * (hx + Math.cos(ang) * sw / 2), cz = z - Math.sin(ang) * sw / 2;
-      box(g, XR([cx, y - 0.02, cz], 0, -s * ang), [0, 0, 0], [sw, h * 0.86, t]);
-    });
-    box(g, fc, [0, h / 2 + 0.008, -0.03], [w * 0.88, 0.016, 0.07]);
-  }
-  function turret(k, part, id, M) {
-    var ry = base(k, id, M);
-    k.node('yaw', null, [0, ry, 0]);
-    var gy = k.g('yaw', 'gun'), ga = k.g('yaw', 'armour'), f = X([0, 0, 0]);
-    cyl(gy, YUP([0, 0, 0]), 0.25, 0, 0.035, 24);
-    [1, -1].forEach(function (s) { box(ga, f, [s * 0.13, 0.13, 0.02], [0.022, 0.2, 0.2], 0.006); });
-    var kind = part.gun;
-    k.node('pitch', 'yaw', [0, 0.22, 0.02]);
-    var gp = k.g('pitch', 'gun'), gpd = k.g('pitch', 'dark'), gb = k.g('pitch', 'brass');
-    cyl(gp, XAX([0, 0, 0]), 0.03, -0.13, 0.13, 12); /* trunnion */
-    if (kind === 'mg') {
-      shield(k, 'yaw', 0.62, 0.36, 0.25, 0.3);
-      box(gp, f, [0, 0.0, -0.02], [0.11, 0.13, 0.5], 0.015);
-      box(gpd, f, [0, 0.07, 0.0], [0.07, 0.02, 0.3], 0.005);
-      cyl(gp, X([0, 0.005, 0.23]), 0.034, 0, 0.42, 14);
-      cyl(gpd, X([0, 0.005, 0.25]), 0.02, 0, 0.82, 10);
-      cyl(gp, X([0, 0.005, 1.0]), 0.03, 0, 0.1, 10);
-      box(gp, f, [0, 0.05, 0.96], [0.012, 0.05, 0.01]);
-      box(k.g('pitch', 'olive'), f, [0.13, -0.03, 0.02], [0.11, 0.17, 0.24], 0.01);
-      for (var i = 0; i < 6; i++) box(gb, f, [0.075 - i * 0.003, 0.03, -0.05 + i * 0.022], [0.04, 0.014, 0.012], 0.003);
-      [1, -1].forEach(function (s) { tube(gpd, [s * 0.05, 0.0, -0.26], [s * 0.06, -0.02, -0.38], 0.014, 8); });
-      tube(gpd, [-0.07, -0.02, -0.38], [0.07, -0.02, -0.38], 0.012, 8);
-      muzzle(k, 'pitch', [0, 0.005, 1.1], 1);
-    } else if (kind === 'mini') {
-      shield(k, 'yaw', 0.5, 0.3, 0.22, 0.32);
-      box(gp, f, [0, 0, -0.08], [0.16, 0.16, 0.34], 0.03);
-      cyl(gp, X([0, 0, 0.08]), 0.085, 0, 0.12, 18);
-      k.node('spin', 'pitch', [0, 0, 0.2]);
-      var gs = k.g('spin', 'dark'), gs2 = k.g('spin', 'gun');
-      for (var b = 0; b < 6; b++) { var a = b / 6 * Math.PI * 2; cyl(gs, X([Math.cos(a) * 0.045, Math.sin(a) * 0.045, 0]), 0.012, 0, 0.72, 8); }
-      cyl(gs2, X([0, 0, 0.0]), 0.07, 0, 0.05, 16);
-      cyl(gs2, X([0, 0, 0.4]), 0.064, 0, 0.03, 16);
-      cyl(gs2, X([0, 0, 0.68]), 0.062, 0, 0.04, 16);
-      cyl(gs2, X([0, 0, 0]), 0.018, 0, 0.7, 8);
-      box(k.g('yaw', 'olive'), f, [0.25, 0.11, -0.12], [0.16, 0.22, 0.3], 0.012);
-      tube(k.g('yaw', 'dark'), [0.2, 0.24, -0.05], [0.08, 0.24, 0.04], 0.03, 8);
-      [1, -1].forEach(function (s) { tube(gpd, [s * 0.06, 0.03, -0.24], [s * 0.07, -0.06, -0.33], 0.014, 8); });
-      muzzle(k, 'pitch', [0, 0, 0.94], 1.2);
-    } else { /* grenade launcher */
-      shield(k, 'yaw', 0.56, 0.34, 0.24, 0.3);
-      box(gp, f, [0, 0.01, -0.02], [0.17, 0.17, 0.44], 0.025);
-      cyl(gp, X([0, 0.01, 0.2]), 0.055, 0, 0.12, 14);
-      cyl(gpd, X([0, 0.01, 0.3]), 0.04, 0, 0.32, 14);
-      cyl(gp, X([0, 0.01, 0.6]), 0.047, 0, 0.05, 14);
-      cyl(k.g('pitch', 'olive'), XAX([0.17, -0.02, 0.0]), 0.13, -0.06, 0.06, 22);
-      cyl(gp, XAX([0.17, -0.02, 0.0]), 0.04, 0.06, 0.075, 10);
-      box(gpd, f, [0, 0.11, 0.05], [0.05, 0.05, 0.12], 0.008);
-      [1, -1].forEach(function (s) { tube(gpd, [s * 0.06, 0.0, -0.24], [s * 0.07, -0.03, -0.34], 0.015, 8); });
-      tube(gpd, [-0.08, -0.03, -0.34], [0.08, -0.03, -0.34], 0.013, 8);
-      muzzle(k, 'pitch', [0, 0.01, 0.66], 1.4);
-    }
-  }
-  function pods(k, id, M) {
-    var P = M.pods;
-    [1, -1].forEach(function (sx) {
-      var name = sx > 0 ? 'podL' : 'podR';
-      k.node(name, null, [sx * P.x, P.y, P.z]);
-      var go = k.g(name, 'olive'), gd = k.g(name, 'dark'), gt = k.g(name, 'tip'), gs = k.g(name, 'gun'), f = X([0, 0, 0]);
-      [0.14, -0.14].forEach(function (z) { box(gs, f, [0, 0.04, z], [0.06, 0.08, 0.05], 0.008); box(gs, f, [0, 0.006, z], [0.1, 0.02, 0.09], 0.004); });
-      var cy0 = 0.18, R = 0.105, oct = circ(R, 8, Math.PI / 8), fp = X([0, cy0, 0]);
-      ext(go, fp, oct, -0.3, 0.26, false);
-      ext(go, fp, oct, 0.26, 0.3, false, 1, 0.97, true, true);
-      ext(gd, fp, circ(R * 0.95, 8, Math.PI / 8), 0.3, 0.301, false, 0.97, 0.97, true, false);
-      ext(go, X([0, cy0, -0.36]), oct, 0, 0.06, false, 0.6, 1, false, true);
-      var tubes = [[0, 0]]; for (var i = 0; i < 6; i++) { var a = i / 6 * Math.PI * 2 + Math.PI / 6; tubes.push([Math.cos(a) * 0.062, Math.sin(a) * 0.062]); }
-      tubes.forEach(function (t) {
-        cyl(gs, X([t[0], cy0 + t[1], 0.296]), 0.028, 0, 0.012, 12);
-        cyl(gd, X([t[0], cy0 + t[1], 0.307]), 0.021, 0, 0.002, 12);
-        cyl(gt, X([t[0], cy0 + t[1], 0.25]), 0.018, 0, 0.05, 10, 0.003);
-        muzzle(k, name, [t[0], cy0 + t[1], 0.32], 0.8);
-      });
-      [0.12, -0.16].forEach(function (z) { ext(gs, X([0, cy0, z]), circ(R + 0.006, 8, Math.PI / 8), 0, 0.03, false); });
-    });
-  }
-  function front(k, part, id, M) {
-    var F = M.front, gs = k.g('root', 'steel'), gd = k.g('root', 'dark'), gt = k.g('root', 'gun');
-    function zf(x) { var q = Math.abs(x) / F.w; return F.z - F.k * q * q; }
-    var y0 = F.y0, y1 = F.y1, w = F.w, ym = (y0 + y1) / 2, i;
-    if (part.id === 'w_ram') {
-      var N = 12, top = [], bot = [], mid = [];
-      for (i = 0; i <= N; i++) { var x = -w + 2 * w * i / N; top.push([x, y1, zf(x) + 0.02]); bot.push([x, y0, zf(x) + 0.05]); mid.push([x, ym + 0.02, zf(x) + 0.1]); }
-      for (i = 0; i < N; i++) { tube(gs, top[i], top[i + 1], 0.032, 12); tube(gs, bot[i], bot[i + 1], 0.038, 12); tube(gs, mid[i], mid[i + 1], 0.04, 12); }
-      [-w, -w * 0.45, w * 0.45, w].forEach(function (x) { var zz = zf(x); tube(gs, [x, y0, zz + 0.05], [x, ym + 0.02, zz + 0.1], 0.03, 10); tube(gs, [x, ym + 0.02, zz + 0.1], [x, y1, zz + 0.02], 0.03, 10); });
-      [-w * 0.6, w * 0.6].forEach(function (x) { box(gd, X([0, 0, 0]), [x, ym, zf(x) - 0.01], [0.08, 0.16, 0.14], 0.01); });
-      for (i = 0; i < 7; i++) { var xs = -w * 0.84 + 2 * w * 0.84 * i / 6, zs = zf(xs) + 0.13; cyl(gt, X([xs, ym + 0.02, zs]), 0.034, 0, 0.17, 10, 0.003); }
-    } else { /* plough blade: V of two curved panels, ribs behind, arms back to the bumper */
-      var ga = k.g('root', 'armour'), tip = F.z + 0.3, hw = w + 0.08, H = (y1 - y0) + 0.08, yb = y0 - 0.06, th = 0.012;
-      [1, -1].forEach(function (s) {
-        var a = [0, yb, tip], b = [s * hw, yb, zf(hw) + 0.08], cs = 8, j;
-        for (j = 0; j < cs; j++) {
-          var t0 = j / cs, t1 = (j + 1) / cs, c0 = t0 * t0 * 0.12, c1 = t1 * t1 * 0.12;
-          var A0 = [a[0], yb + H * t0, a[2] + c0], B0 = [b[0], yb + H * t0, b[2] + c0], A1 = [a[0], yb + H * t1, a[2] + c1], B1 = [b[0], yb + H * t1, b[2] + c1];
-          var nr = nz(crs([B0[0] - A0[0], B0[1] - A0[1], B0[2] - A0[2]], [A1[0] - A0[0], A1[1] - A0[1], A1[2] - A0[2]]));
-          if (nr[2] < 0) nr = [-nr[0], -nr[1], -nr[2]];
-          var bn = [-nr[0], -nr[1], -nr[2]], off = function (p, n) { return [p[0] + n[0] * th, p[1] + n[1] * th, p[2] + n[2] * th]; };
-          var a0 = off(A0, nr), b0 = off(B0, nr), a1 = off(A1, nr), b1 = off(B1, nr), c0b = off(A0, bn), d0 = off(B0, bn), c1b = off(A1, bn), d1 = off(B1, bn);
-          /* both windings: a double-sided thin plate without relying on material.side */
-          tw(ga, a0, a1, b1, nr); tw(ga, a0, b1, b0, nr);
-          tw(ga, c0b, d1, c1b, bn); tw(ga, c0b, d0, d1, bn);
-          if (j === cs - 1) { tw(ga, a1, c1b, d1, [0, 1, 0]); tw(ga, a1, d1, b1, [0, 1, 0]); }
-          if (j === 0) { tw(ga, a0, c0b, d0, [0, -1, 0]); tw(ga, a0, d0, b0, [0, -1, 0]); }
-        }
-        tube(gs, [a[0], yb, a[2] + 0.01], [b[0], yb, b[2] + 0.01], 0.022, 8);
-        [0.35, 0.72].forEach(function (t) {
-          var x = b[0] * t, z = a[2] + (b[2] - a[2]) * t;
-          tube(gd, [x, yb + 0.05, z - 0.03], [x, yb + H * 0.85, z - 0.03 + 0.06], 0.025, 8);
-          tube(gd, [x, ym, z - 0.03], [x * 0.92, ym, zf(x) - 0.03], 0.028, 8);
-        });
-      });
-      cyl(gs, YUP([0, yb, tip + 0.012]), 0.03, -0.01, H + 0.03, 10);
-    }
-  }
-
-  /* ------------------------------------------------------------------ API */
-  function fits(id, p) { return !!(MNT[id] && MNT[id][p.slot]); }
-  root.__warParts = {
-    slots: SLOTS, parts: PARTS, MNT: MNT, cars: CARS,
-    list: function (carId) { return PARTS.filter(function (p) { return fits(carId, p); }).map(function (p) { return { id: p.id, name: p.name, slot: p.slot, desc: p.desc, stats: JSON.parse(JSON.stringify(p.stats)) }; }); },
-    get: function (id) { return BY[id] || null; },
-    mount: function (carId, slot) { var M = MNT[carId], s = M && M[slot]; if (!s) return null; return { p: s.length ? s.slice() : slot === 'pods' ? [s.x, s.y, s.z] : [0, (s.y0 + s.y1) / 2, s.z] }; },
-    build: function (partId, carId, T) {
-      var p = BY[partId], M = MNT[carId]; if (!p || !M || !T || !fits(carId, p)) return null;
-      var e = tk(T), k = new Kit(e, partId + '@' + carId);
-      k.root = new e.K.Group(); k.root.name = 'war_' + partId; k.nodes.root = k.root; k.mz = []; k.fl = [];
-      if (p.slot === 'turret') { k.root.position.set(M.turret[0], M.turret[1], M.turret[2]); turret(k, p, carId, M); }
-      else if (p.slot === 'pods') pods(k, carId, M);
-      else front(k, p, carId, M);
-      k.finish();
-      k.root.userData = { war: true, part: partId, slot: p.slot, car: carId, yaw: k.nodes.yaw || null, pitch: k.nodes.pitch || null, spin: k.nodes.spin || null, muzzles: k.mz, flashes: k.fl };
-      return k.root;
-    },
-    loadout: function (carId) {
-      var a = []; try { a = JSON.parse(localStorage.getItem('jk-loadout-' + carId) || '[]'); } catch (e) { a = []; }
-      if (!Array.isArray(a)) a = [];
-      var seen = {}; return a.filter(function (id) { var p = BY[id]; if (!p || !fits(carId, p) || seen[p.slot]) return false; seen[p.slot] = 1; return true; });
-    },
-    save: function (carId, ids) {
-      var seen = {}, out = [];
-      (ids || []).forEach(function (id) { var p = BY[id]; if (p && fits(carId, p) && !seen[p.slot]) { seen[p.slot] = 1; out.push(id); } });
-      try { localStorage.setItem('jk-loadout-' + carId, JSON.stringify(out)); } catch (e) {}
-      return out;
-    }
-  };
-})(typeof window !== 'undefined' ? window : this);
-
-</script>
-<script>
 /* upgrade_garage.js: HELLSAND garage, the upgrade shop, weapons loadout and tuning (site/index.html; after garage_ui.js,
    45_audio.js and garage_select.js, with 06_upgcore.js, 06_upgvis.js and, when present, war_parts.js before it).
    - Dock: 'Upgrade' and 'Tune' for every car (they replace the Jeep-only Parts and Tune sheets; everything the Jeep had is
@@ -11682,17 +11316,121 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
 
 </script>
 <script>
-/* garage_bikes.js: a Bikes tab in the garage's vehicle picker (next to Cars and Planes, added by DOM; garage_select.js is not
-   edited), the HS 250 two-stroke in the bay (model from mods/84_bikemodel.js, built in code) and a Ride button that opens
-   drive.html?bike=mx250 (mods/86_bikes.js puts you on it). The card thumbnail is rendered from the model once.
-   ES5, fail-soft: any error leaves the garage as it was. */
+/* 86_quads_model.js: models of the off-road toys (three quads, three buggies, two more bikes): loading, placing the moving
+   suspension parts, and the two bikes for mods/84_bikemodel.js. Used by the drive page (mods/86_quads.js, mods/86_bikes.js) and the
+   garage page (mods/86_quads_garage.js); load it after 84_bikemodel.js and before 86_bikes.js / garage_bikes.js.
+   The models are built in code for this game (work/quads/gen/*.mjs, work/quads/gen/build.sh): own designs, no logos, no downloads.
+   window.__quadM = {IDS, BIKES, SPEC, DATA, pose, parts(root), place(...)}; window.__quadBikes = {ids, cfg, need, load}. ES5. */
+(function () {
+'use strict';
+if (window.__quadM) return;
+/*DATA*/
+/* places the moving suspension parts. L: links from <id>.json, N: {name: Object3D}, t: wheel travel up from rest [FL,FR,RL,RR], spin: rear axle angle, H: {V3,Q} */
+function qPose(L, N, t, spin, tr, H) {
+  if (!H.y) { H.y = new H.V3(0, 1, 0); H.d = new H.V3(); H.q = new H.Q(); }
+  var tav = (t[2] + t[3]) / 2, roll = Math.atan2(t[2] - t[3], tr), i;
+  for (i = 0; i < L.length; i++) {
+    var l = L[i], o = N[l.n]; if (!o) continue; var a = l.a, b = l.b, ty = (l.w === 'r' ? tav : l.w === undefined ? 0 : t[l.w]) * (l.f === undefined ? 1 : l.f), bx = b[0], by = b[1] + ty, bz = b[2];
+    var ay = a[1] + (l.aw === undefined ? 0 : (l.aw === 'r' ? tav : t[l.aw]) * (l.af === undefined ? 1 : l.af));
+    if (l.k === 'hinge') { o.position.set(a[0], ay, a[2]); var th = Math.atan2(by - ay, bx - a[0]) - Math.atan2(b[1] - a[1], b[0] - a[0]); if (th > Math.PI) th -= 2 * Math.PI; if (th < -Math.PI) th += 2 * Math.PI; o.rotation.set(0, 0, th); continue; }
+    if (l.k === 'swing') { o.position.set(a[0], ay, a[2]); o.rotation.set(Math.atan2(b[1] - a[1], b[2] - a[2]) - Math.atan2(by - ay, b[2] - a[2]), 0, l.roll ? roll : 0, 'ZXY'); if (l.w !== 'r' || o.rotation.x > 3 || o.rotation.x < -3) o.rotation.x = wr(o.rotation.x); continue; }
+    if (l.k === 'axle') { o.position.set(bx, by, bz); o.rotation.set(spin, 0, roll, 'ZXY'); continue; }
+    var dx = bx - a[0], dy = by - ay, dz = bz - a[2], D = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1; H.d.set(dx / D, dy / D, dz / D); H.q.setFromUnitVectors(H.y, H.d); o.quaternion.copy(H.q);
+    if (l.k === 'aimB') o.position.set(bx, by, bz);
+    else if (l.k === 'spring') { o.position.set(a[0] + H.d.x * l.s0, ay + H.d.y * l.s0, a[2] + H.d.z * l.s0); o.scale.y = Math.max(0.15, (D - (l.L0 - l.s1) - l.s0) / (l.s1 - l.s0)); }
+    else { o.position.set(a[0], ay, a[2]); if (l.k === 'rod') o.scale.y = D / l.L0; }
+  }
+  function wr(x) { while (x > Math.PI) x -= 2 * Math.PI; while (x < -Math.PI) x += 2 * Math.PI; return x; }
+}
+var DATA = {"q450":{"links":[{"n":"q_lo0","a":[0.118,0.235,0.63],"b":[0.415,0.2,0.635],"w":0,"k":"hinge"},{"n":"q_up0","a":[0.128,0.385,0.62],"b":[0.403,0.34,0.623],"w":0,"k":"hinge"},{"n":"q_shU0","a":[0.155,0.68,0.585],"b":[0.325,0.235,0.623],"w":0,"k":"aimA","f":0.72},{"n":"q_shL0","a":[0.155,0.68,0.585],"b":[0.325,0.235,0.623],"w":0,"k":"aimB","f":0.72},{"n":"q_sp0","a":[0.155,0.68,0.585],"b":[0.325,0.235,0.623],"w":0,"k":"spring","s0":0.05735,"s1":0.43009,"L0":0.47788,"f":0.72},{"n":"q_tie0","a":[0.05,0.36,0.535],"b":[0.415,0.277,0.55],"w":0,"k":"rod","L0":0.37462},{"n":"q_lo1","a":[-0.118,0.235,0.63],"b":[-0.415,0.2,0.635],"w":1,"k":"hinge"},{"n":"q_up1","a":[-0.128,0.385,0.62],"b":[-0.403,0.34,0.623],"w":1,"k":"hinge"},{"n":"q_shU1","a":[-0.155,0.68,0.585],"b":[-0.325,0.235,0.623],"w":1,"k":"aimA","f":0.72},{"n":"q_shL1","a":[-0.155,0.68,0.585],"b":[-0.325,0.235,0.623],"w":1,"k":"aimB","f":0.72},{"n":"q_sp1","a":[-0.155,0.68,0.585],"b":[-0.325,0.235,0.623],"w":1,"k":"spring","s0":0.05735,"s1":0.43009,"L0":0.47788,"f":0.72},{"n":"q_tie1","a":[-0.05,0.36,0.535],"b":[-0.415,0.277,0.55],"w":1,"k":"rod","L0":0.37462},{"n":"q_swing","a":[0,0.32,-0.215],"b":[0,0.265,-0.635],"w":"r","k":"swing","roll":1},{"n":"q_axle","a":[0,0.32,-0.215],"b":[0,0.265,-0.635],"w":"r","k":"axle"},{"n":"q_shU2","a":[0,0.655,-0.235],"b":[0,0.345,-0.395],"w":"r","k":"aimA","f":0.43},{"n":"q_shL2","a":[0,0.655,-0.235],"b":[0,0.345,-0.395],"w":"r","k":"aimB","f":0.43},{"n":"q_sp2","a":[0,0.655,-0.235],"b":[0,0.345,-0.395],"w":"r","k":"spring","s0":0.04186,"s1":0.31397,"L0":0.34886,"f":0.43}],"peg":[0.235,0.335,-0.045],"grip":[0.385,1,0.165],"C":[0,0.9,0.285],"ax":[0,0.9244386010979276,-0.3813309229528951],"hip":[0,0.905,-0.3],"wb":1.27,"R":0.265},"q570":{"links":[{"n":"q_lo0","a":[0.145,0.285,0.66],"b":[0.37,0.245,0.66],"w":0,"k":"hinge"},{"n":"q_up0","a":[0.145,0.455,0.65],"b":[0.358,0.415,0.66],"w":0,"k":"hinge"},{"n":"q_shU0","a":[0.17,0.72,0.6],"b":[0.28,0.425,0.61],"w":0,"k":"aimA","f":0.72},{"n":"q_shL0","a":[0.17,0.72,0.6],"b":[0.28,0.425,0.61],"w":0,"k":"aimB","f":0.72},{"n":"q_sp0","a":[0.17,0.72,0.6],"b":[0.28,0.425,0.61],"w":0,"k":"spring","s0":0.0378,"s1":0.2835,"L0":0.315,"f":0.72},{"n":"q_ax0","a":[0.115,0.335,0.66],"b":[0.4,0.325,0.66],"w":0,"k":"rod","L0":0.28518},{"n":"q_tie0","a":[0.05,0.42,0.54],"b":[0.37,0.335,0.565],"w":0,"k":"rod","L0":0.33204},{"n":"q_lo1","a":[-0.145,0.285,0.66],"b":[-0.37,0.245,0.66],"w":1,"k":"hinge"},{"n":"q_up1","a":[-0.145,0.455,0.65],"b":[-0.358,0.415,0.66],"w":1,"k":"hinge"},{"n":"q_shU1","a":[-0.17,0.72,0.6],"b":[-0.28,0.425,0.61],"w":1,"k":"aimA","f":0.72},{"n":"q_shL1","a":[-0.17,0.72,0.6],"b":[-0.28,0.425,0.61],"w":1,"k":"aimB","f":0.72},{"n":"q_sp1","a":[-0.17,0.72,0.6],"b":[-0.28,0.425,0.61],"w":1,"k":"spring","s0":0.0378,"s1":0.2835,"L0":0.315,"f":0.72},{"n":"q_ax1","a":[-0.115,0.335,0.66],"b":[-0.4,0.325,0.66],"w":1,"k":"rod","L0":0.28518},{"n":"q_tie1","a":[-0.05,0.42,0.54],"b":[-0.37,0.335,0.565],"w":1,"k":"rod","L0":0.33204},{"n":"q_lo2","a":[0.145,0.285,-0.66],"b":[0.37,0.245,-0.66],"w":2,"k":"hinge"},{"n":"q_up2","a":[0.145,0.455,-0.67],"b":[0.358,0.415,-0.66],"w":2,"k":"hinge"},{"n":"q_shU2","a":[0.17,0.7,-0.6],"b":[0.28,0.285,-0.61],"w":2,"k":"aimA","f":0.72},{"n":"q_shL2","a":[0.17,0.7,-0.6],"b":[0.28,0.285,-0.61],"w":2,"k":"aimB","f":0.72},{"n":"q_sp2","a":[0.17,0.7,-0.6],"b":[0.28,0.285,-0.61],"w":2,"k":"spring","s0":0.05153,"s1":0.3865,"L0":0.42945,"f":0.72},{"n":"q_ax2","a":[0.115,0.335,-0.66],"b":[0.4,0.325,-0.66],"w":2,"k":"rod","L0":0.28518},{"n":"q_lo3","a":[-0.145,0.285,-0.66],"b":[-0.37,0.245,-0.66],"w":3,"k":"hinge"},{"n":"q_up3","a":[-0.145,0.455,-0.67],"b":[-0.358,0.415,-0.66],"w":3,"k":"hinge"},{"n":"q_shU3","a":[-0.17,0.7,-0.6],"b":[-0.28,0.285,-0.61],"w":3,"k":"aimA","f":0.72},{"n":"q_shL3","a":[-0.17,0.7,-0.6],"b":[-0.28,0.285,-0.61],"w":3,"k":"aimB","f":0.72},{"n":"q_sp3","a":[-0.17,0.7,-0.6],"b":[-0.28,0.285,-0.61],"w":3,"k":"spring","s0":0.05153,"s1":0.3865,"L0":0.42945,"f":0.72},{"n":"q_ax3","a":[-0.115,0.335,-0.66],"b":[-0.4,0.325,-0.66],"w":3,"k":"rod","L0":0.28518}],"peg":[0.36,0.355,-0.01],"grip":[0.385,1.1,0.205],"C":[0,0.985,0.36],"ax":[0,0.924261426490025,-0.38176015441979294],"hip":[0,1.005,-0.27],"wb":1.32,"R":0.325},"q700":{"links":[{"n":"q_lo0","a":[0.118,0.235,0.66],"b":[0.45,0.202,0.665],"w":0,"k":"hinge"},{"n":"q_up0","a":[0.128,0.385,0.65],"b":[0.438,0.342,0.653],"w":0,"k":"hinge"},{"n":"q_shU0","a":[0.155,0.68,0.615],"b":[0.36,0.237,0.653],"w":0,"k":"aimA","f":0.72},{"n":"q_shL0","a":[0.155,0.68,0.615],"b":[0.36,0.237,0.653],"w":0,"k":"aimB","f":0.72},{"n":"q_sp0","a":[0.155,0.68,0.615],"b":[0.36,0.237,0.653],"w":0,"k":"spring","s0":0.05875,"s1":0.44065,"L0":0.48961,"f":0.72},{"n":"q_tie0","a":[0.05,0.36,0.565],"b":[0.45,0.279,0.58],"w":0,"k":"rod","L0":0.40839},{"n":"q_lo1","a":[-0.118,0.235,0.66],"b":[-0.45,0.202,0.665],"w":1,"k":"hinge"},{"n":"q_up1","a":[-0.128,0.385,0.65],"b":[-0.438,0.342,0.653],"w":1,"k":"hinge"},{"n":"q_shU1","a":[-0.155,0.68,0.615],"b":[-0.36,0.237,0.653],"w":1,"k":"aimA","f":0.72},{"n":"q_shL1","a":[-0.155,0.68,0.615],"b":[-0.36,0.237,0.653],"w":1,"k":"aimB","f":0.72},{"n":"q_sp1","a":[-0.155,0.68,0.615],"b":[-0.36,0.237,0.653],"w":1,"k":"spring","s0":0.05875,"s1":0.44065,"L0":0.48961,"f":0.72},{"n":"q_tie1","a":[-0.05,0.36,0.565],"b":[-0.45,0.279,0.58],"w":1,"k":"rod","L0":0.40839},{"n":"q_swing","a":[0,0.32,-0.215],"b":[0,0.267,-0.665],"w":"r","k":"swing","roll":1},{"n":"q_axle","a":[0,0.32,-0.215],"b":[0,0.267,-0.665],"w":"r","k":"axle"},{"n":"q_shU2","a":[0,0.655,-0.235],"b":[0,0.345,-0.395],"w":"r","k":"aimA","f":0.43},{"n":"q_shL2","a":[0,0.655,-0.235],"b":[0,0.345,-0.395],"w":"r","k":"aimB","f":0.43},{"n":"q_sp2","a":[0,0.655,-0.235],"b":[0,0.345,-0.395],"w":"r","k":"spring","s0":0.04186,"s1":0.31397,"L0":0.34886,"f":0.43}],"peg":[0.235,0.335,-0.045],"grip":[0.4,1.03,0.165],"C":[0,0.9,0.285],"ax":[0,0.9244386010979276,-0.3813309229528951],"hip":[0,0.925,-0.31],"wb":1.33,"R":0.267},"bx2":{"links":[{"n":"q_lo0","a":[0.2,0.335,1.13],"b":[0.615,0.281,1.15],"w":0,"k":"hinge"},{"n":"q_up0","a":[0.225,0.53,1.11],"b":[0.6,0.486,1.135],"w":0,"k":"hinge"},{"n":"q_shU0","a":[0.33,0.915,1.09],"b":[0.485,0.401,1.12],"w":0,"k":"aimA","f":0.74},{"n":"q_shL0","a":[0.33,0.915,1.09],"b":[0.485,0.401,1.12],"w":0,"k":"aimB","f":0.74},{"n":"q_sp0","a":[0.33,0.915,1.09],"b":[0.485,0.401,1.12],"w":0,"k":"spring","s0":0.06452,"s1":0.48393,"L0":0.5377,"f":0.74},{"n":"q_ax0","a":[0.1,0.42,1.15],"b":[0.65,0.381,1.15],"w":0,"k":"rod","L0":0.55138},{"n":"q_tie0","a":[0.1,0.45,1.01],"b":[0.615,0.401,1.04],"w":0,"k":"rod","L0":0.51819},{"n":"q_lo1","a":[-0.2,0.335,1.13],"b":[-0.615,0.281,1.15],"w":1,"k":"hinge"},{"n":"q_up1","a":[-0.225,0.53,1.11],"b":[-0.6,0.486,1.135],"w":1,"k":"hinge"},{"n":"q_shU1","a":[-0.33,0.915,1.09],"b":[-0.485,0.401,1.12],"w":1,"k":"aimA","f":0.74},{"n":"q_shL1","a":[-0.33,0.915,1.09],"b":[-0.485,0.401,1.12],"w":1,"k":"aimB","f":0.74},{"n":"q_sp1","a":[-0.33,0.915,1.09],"b":[-0.485,0.401,1.12],"w":1,"k":"spring","s0":0.06452,"s1":0.48393,"L0":0.5377,"f":0.74},{"n":"q_ax1","a":[-0.1,0.42,1.15],"b":[-0.65,0.381,1.15],"w":1,"k":"rod","L0":0.55138},{"n":"q_tie1","a":[-0.1,0.45,1.01],"b":[-0.615,0.401,1.04],"w":1,"k":"rod","L0":0.51819},{"n":"q_trail2","a":[0.47,0.4,-0.29],"b":[0.59,0.381,-1.15],"w":2,"k":"swing"},{"n":"q_rra2","a":[0.13,0.32,-1.42],"b":[0.59,0.281,-1.2],"w":2,"k":"rod","L0":0.51139},{"n":"q_rrb2","a":[0.13,0.47,-1.42],"b":[0.59,0.461,-1.2],"w":2,"k":"rod","L0":0.50998},{"n":"q_ax2","a":[0.11,0.42,-1.15],"b":[0.64,0.381,-1.15],"w":2,"k":"rod","L0":0.53143},{"n":"q_shU2","a":[0.47,1,-0.95],"b":[0.54,0.445,-0.91],"w":2,"k":"aimA","f":0.72},{"n":"q_shL2","a":[0.47,1,-0.95],"b":[0.54,0.445,-0.91],"w":2,"k":"aimB","f":0.72},{"n":"q_sp2","a":[0.47,1,-0.95],"b":[0.54,0.445,-0.91],"w":2,"k":"spring","s0":0.0673,"s1":0.50474,"L0":0.56083,"f":0.72},{"n":"q_trail3","a":[-0.47,0.4,-0.29],"b":[-0.59,0.381,-1.15],"w":3,"k":"swing"},{"n":"q_rra3","a":[-0.13,0.32,-1.42],"b":[-0.59,0.281,-1.2],"w":3,"k":"rod","L0":0.51139},{"n":"q_rrb3","a":[-0.13,0.47,-1.42],"b":[-0.59,0.461,-1.2],"w":3,"k":"rod","L0":0.50998},{"n":"q_ax3","a":[-0.11,0.42,-1.15],"b":[-0.64,0.381,-1.15],"w":3,"k":"rod","L0":0.53143},{"n":"q_shU3","a":[-0.47,1,-0.95],"b":[-0.54,0.445,-0.91],"w":3,"k":"aimA","f":0.72},{"n":"q_shL3","a":[-0.47,1,-0.95],"b":[-0.54,0.445,-0.91],"w":3,"k":"aimB","f":0.72},{"n":"q_sp3","a":[-0.47,1,-0.95],"b":[-0.54,0.445,-0.91],"w":3,"k":"spring","s0":0.0673,"s1":0.50474,"L0":0.56083,"f":0.72}],"wb":2.3,"R":0.381,"sw":{"c":[0.36,1.06,0.05999999999999994],"tilt":0.45,"r":0.165},"hip":[0.36,0.72,-0.26],"floor":0.37,"pz":0.30999999999999994,"zoffs":{}},"bx4":{"links":[{"n":"q_lo0","a":[0.2,0.335,1.51],"b":[0.665,0.281,1.53],"w":0,"k":"hinge"},{"n":"q_up0","a":[0.225,0.53,1.49],"b":[0.65,0.486,1.515],"w":0,"k":"hinge"},{"n":"q_shU0","a":[0.33,0.915,1.47],"b":[0.535,0.401,1.5],"w":0,"k":"aimA","f":0.74},{"n":"q_shL0","a":[0.33,0.915,1.47],"b":[0.535,0.401,1.5],"w":0,"k":"aimB","f":0.74},{"n":"q_sp0","a":[0.33,0.915,1.47],"b":[0.535,0.401,1.5],"w":0,"k":"spring","s0":0.0665,"s1":0.49877,"L0":0.55418,"f":0.74},{"n":"q_ax0","a":[0.1,0.42,1.53],"b":[0.7,0.381,1.53],"w":0,"k":"rod","L0":0.60127},{"n":"q_tie0","a":[0.1,0.45,1.39],"b":[0.665,0.401,1.42],"w":0,"k":"rod","L0":0.56791},{"n":"q_lo1","a":[-0.2,0.335,1.51],"b":[-0.665,0.281,1.53],"w":1,"k":"hinge"},{"n":"q_up1","a":[-0.225,0.53,1.49],"b":[-0.65,0.486,1.515],"w":1,"k":"hinge"},{"n":"q_shU1","a":[-0.33,0.915,1.47],"b":[-0.535,0.401,1.5],"w":1,"k":"aimA","f":0.74},{"n":"q_shL1","a":[-0.33,0.915,1.47],"b":[-0.535,0.401,1.5],"w":1,"k":"aimB","f":0.74},{"n":"q_sp1","a":[-0.33,0.915,1.47],"b":[-0.535,0.401,1.5],"w":1,"k":"spring","s0":0.0665,"s1":0.49877,"L0":0.55418,"f":0.74},{"n":"q_ax1","a":[-0.1,0.42,1.53],"b":[-0.7,0.381,1.53],"w":1,"k":"rod","L0":0.60127},{"n":"q_tie1","a":[-0.1,0.45,1.39],"b":[-0.665,0.401,1.42],"w":1,"k":"rod","L0":0.56791},{"n":"q_trail2","a":[0.47,0.4,-0.67],"b":[0.64,0.381,-1.53],"w":2,"k":"swing"},{"n":"q_rra2","a":[0.13,0.32,-1.8],"b":[0.64,0.281,-1.58],"w":2,"k":"rod","L0":0.5568},{"n":"q_rrb2","a":[0.13,0.47,-1.8],"b":[0.64,0.461,-1.58],"w":2,"k":"rod","L0":0.5555},{"n":"q_ax2","a":[0.11,0.42,-1.53],"b":[0.69,0.381,-1.53],"w":2,"k":"rod","L0":0.58131},{"n":"q_shU2","a":[0.47,1,-1.33],"b":[0.54,0.445,-1.29],"w":2,"k":"aimA","f":0.72},{"n":"q_shL2","a":[0.47,1,-1.33],"b":[0.54,0.445,-1.29],"w":2,"k":"aimB","f":0.72},{"n":"q_sp2","a":[0.47,1,-1.33],"b":[0.54,0.445,-1.29],"w":2,"k":"spring","s0":0.0673,"s1":0.50474,"L0":0.56083,"f":0.72},{"n":"q_trail3","a":[-0.47,0.4,-0.67],"b":[-0.64,0.381,-1.53],"w":3,"k":"swing"},{"n":"q_rra3","a":[-0.13,0.32,-1.8],"b":[-0.64,0.281,-1.58],"w":3,"k":"rod","L0":0.5568},{"n":"q_rrb3","a":[-0.13,0.47,-1.8],"b":[-0.64,0.461,-1.58],"w":3,"k":"rod","L0":0.5555},{"n":"q_ax3","a":[-0.11,0.42,-1.53],"b":[-0.69,0.381,-1.53],"w":3,"k":"rod","L0":0.58131},{"n":"q_shU3","a":[-0.47,1,-1.33],"b":[-0.54,0.445,-1.29],"w":3,"k":"aimA","f":0.72},{"n":"q_shL3","a":[-0.47,1,-1.33],"b":[-0.54,0.445,-1.29],"w":3,"k":"aimB","f":0.72},{"n":"q_sp3","a":[-0.47,1,-1.33],"b":[-0.54,0.445,-1.29],"w":3,"k":"spring","s0":0.0673,"s1":0.50474,"L0":0.56083,"f":0.72}],"wb":3.06,"R":0.381,"sw":{"c":[0.36,1.06,0.44000000000000006],"tilt":0.45,"r":0.165},"hip":[0.36,0.72,0.12000000000000008],"floor":0.37,"pz":0.6900000000000001,"zoffs":{}},"rail":{"links":[{"n":"q_lo0","a":[0.16,0.29,1.265],"b":[0.7,0.32,1.26],"w":0,"k":"hinge"},{"n":"q_up0","a":[0.165,0.47,1.24],"b":[0.688,0.48,1.248],"w":0,"k":"hinge"},{"n":"q_shU0","a":[0.24,0.8,1.16],"b":[0.51,0.385,1.24],"w":0,"k":"aimA","f":0.68},{"n":"q_shL0","a":[0.24,0.8,1.16],"b":[0.51,0.385,1.24],"w":0,"k":"aimB","f":0.68},{"n":"q_sp0","a":[0.24,0.8,1.16],"b":[0.51,0.385,1.24],"w":0,"k":"spring","s0":0.06018,"s1":0.45137,"L0":0.50152,"f":0.68},{"n":"q_tie0","a":[0.07,0.38,1.14],"b":[0.7,0.415,1.16],"w":0,"k":"rod","L0":0.63129},{"n":"q_lo1","a":[-0.16,0.29,1.265],"b":[-0.7,0.32,1.26],"w":1,"k":"hinge"},{"n":"q_up1","a":[-0.165,0.47,1.24],"b":[-0.688,0.48,1.248],"w":1,"k":"hinge"},{"n":"q_shU1","a":[-0.24,0.8,1.16],"b":[-0.51,0.385,1.24],"w":1,"k":"aimA","f":0.68},{"n":"q_shL1","a":[-0.24,0.8,1.16],"b":[-0.51,0.385,1.24],"w":1,"k":"aimB","f":0.68},{"n":"q_sp1","a":[-0.24,0.8,1.16],"b":[-0.51,0.385,1.24],"w":1,"k":"spring","s0":0.06018,"s1":0.45137,"L0":0.50152,"f":0.68},{"n":"q_tie1","a":[-0.07,0.38,1.14],"b":[-0.7,0.415,1.16],"w":1,"k":"rod","L0":0.63129},{"n":"q_trail2","a":[0.36,0.36,-0.68],"b":[0.55,0.395,-1.26],"w":2,"k":"swing"},{"n":"q_ax2","a":[0.15,0.42,-1.26],"b":[0.6,0.395,-1.26],"w":2,"k":"rod","L0":0.45069},{"n":"q_shU2","a":[0.31,1,-0.98],"b":[0.53,0.42,-1.09],"w":2,"k":"aimA","f":0.74},{"n":"q_shL2","a":[0.31,1,-0.98],"b":[0.53,0.42,-1.09],"w":2,"k":"aimB","f":0.74},{"n":"q_sp2","a":[0.31,1,-0.98],"b":[0.53,0.42,-1.09],"w":2,"k":"spring","s0":0.0756,"s1":0.567,"L0":0.63,"f":0.74},{"n":"q_trail3","a":[-0.36,0.36,-0.68],"b":[-0.55,0.395,-1.26],"w":3,"k":"swing"},{"n":"q_ax3","a":[-0.15,0.42,-1.26],"b":[-0.6,0.395,-1.26],"w":3,"k":"rod","L0":0.45069},{"n":"q_shU3","a":[-0.31,1,-0.98],"b":[-0.53,0.42,-1.09],"w":3,"k":"aimA","f":0.74},{"n":"q_shL3","a":[-0.31,1,-0.98],"b":[-0.53,0.42,-1.09],"w":3,"k":"aimB","f":0.74},{"n":"q_sp3","a":[-0.31,1,-0.98],"b":[-0.53,0.42,-1.09],"w":3,"k":"spring","s0":0.0756,"s1":0.567,"L0":0.63,"f":0.74}],"wb":2.52,"R":0.395,"sw":{"c":[0,0.88,0.05],"tilt":0.42,"r":0.155},"hip":[0,0.57,-0.3],"floor":0.26,"pz":0.52},"adv700":{"links":[{"n":"q_shU0","a":[0,0.8,-0.19],"b":[0,0.4351,-0.4391],"w":"r","k":"aimA","f":0.42},{"n":"q_shL0","a":[0,0.8,-0.19],"b":[0,0.4351,-0.4391],"w":"r","k":"aimB","f":0.42},{"n":"q_sp0","a":[0,0.8,-0.19],"b":[0,0.4351,-0.4391],"w":"r","k":"spring","s0":0.05302,"s1":0.39767,"L0":0.44185,"f":0.42}],"bike":1,"wb":1.58,"rF":0.352,"rR":0.338,"rake":0.47123889803846897,"axO":[0,0.985,0.4360452558162646],"axD":[0,0.8910065241883679,-0.45399049973954675],"piv":[0,0.445,-0.185],"axF":[0,0.352,0.79],"axR":[0,0.338,-0.79],"grips":[[0.41,1.155,0.245],[-0.41,1.155,0.245]],"pegs":[[0.19,0.355,-0.2],[-0.19,0.355,-0.2]],"seat":[0,0.93,-0.22]},"emx":{"links":[{"n":"q_shU0","a":[0,0.665,-0.13],"b":[0,0.4046,-0.3676],"w":"r","k":"aimA","f":0.38},{"n":"q_shL0","a":[0,0.665,-0.13],"b":[0,0.4046,-0.3676],"w":"r","k":"aimB","f":0.38},{"n":"q_sp0","a":[0,0.665,-0.13],"b":[0,0.4046,-0.3676],"w":"r","k":"spring","s0":0.0423,"s1":0.31726,"L0":0.35251,"f":0.38}],"bike":1,"wb":1.38,"rF":0.33,"rR":0.32,"rake":0.4537856055185257,"axO":[0,0.885,0.3926059667745423],"axD":[0,0.898794046299167,-0.4383711467890774],"piv":[0,0.4,-0.17],"axF":[0,0.33,0.69],"axR":[0,0.32,-0.69],"grips":[[0.385,1.05,0.215],[-0.385,1.05,0.215]],"pegs":[[0.17,0.335,-0.19],[-0.17,0.335,-0.19]],"seat":[0,0.85,-0.16]}};
+/*END DATA*/
+var IDS = ['q450', 'q570', 'q700', 'bx2', 'bx4', 'rail'], BIKES = ['adv700', 'emx'];
+var OWN = 'Model built in code for this game (work/quads), own design, no badges';
+var SPEC = {
+  q450: { name: 'HS 450 Sport', short: 'HS 450', cls: 'Quad', kind: 'Sport quad', spec: '449 cc single · 45 hp · 5-speed · 175 kg', blurb: 'Light sport quad for the dunes: chain drive, solid rear axle, long-travel front arms.', paint: 0x1a4fa8, credit: OWN },
+  q570: { name: 'HS 570 Ranch 4x4', short: 'HS 570', cls: 'Quad', kind: 'Utility quad', spec: '567 cc single · 44 hp · automatic · 4x4 · 335 kg', blurb: 'Racks, winch, low range and independent suspension at all four corners.', paint: 0x4a5a3a, credit: OWN },
+  q700: { name: 'HS 700 Dune', short: 'HS 700', cls: 'Quad', kind: 'Big sport quad', spec: '686 cc single, built · 72 hp · 5-speed · 195 kg', blurb: 'Big single, paddle tyres and a whip flag. Climbs anything, lifts the front if you ask.', paint: 0x17181b, credit: OWN },
+  bx2: { name: 'HS X2', short: 'HS X2', cls: 'Buggy', kind: '2-seat buggy', spec: '999 cc twin · 110 hp · automatic · 4x4 · 720 kg', blurb: 'Caged two-seater with half a metre of arms and trailing links at the back.', paint: 0xd8341a, credit: OWN },
+  bx4: { name: 'HS X4 Turbo', short: 'HS X4', cls: 'Buggy', kind: '4-seat turbo', spec: '900 cc turbo triple · 195 hp · automatic · 4x4 · 905 kg', blurb: 'Long wheelbase, four seats and a turbo: the fast way across the big dunes.', paint: 0xb9a57e, credit: OWN },
+  rail: { name: 'HS Sand Rail', short: 'Sand rail', cls: 'Buggy', kind: 'Tube-frame buggy', spec: '2.3 flat four turbo · 180 hp · 4-speed · rear drive · 560 kg', blurb: 'Tubes, one seat, the engine hanging out the back, paddles behind and ski-thin ribbed fronts.', paint: 0x1d1e21, credit: OWN },
+  adv700: { name: 'HS 700 Rally', short: '700 Rally', cls: 'Bike', kind: 'Rally bike', spec: '689 cc parallel twin · 75 hp · 6-speed · 204 kg', blurb: 'Navigation tower, tall screen, big tank: made to cross the desert in one go.', credit: OWN },
+  emx: { name: 'HS E-Dirt', short: 'E-Dirt', cls: 'Bike', kind: 'Electric', spec: '16 kW electric · 22 hp · single speed · 75 kg', blurb: 'Full torque from zero and nearly silent.', credit: OWN }
+};
+/* named parts of a model once */
+function parts(root) { var N = {}; root.traverse(function (o) { if (o.name && !N[o.name]) N[o.name] = o; }); return N; }
+/* build one vehicle from the parsed file for a plain stand (garage): root with every part placed, ground at y = 0 */
+function stand(id, scene, GroupC, H) {
+  var g = new GroupC(), N = parts(scene), D = DATA[id]; g.name = 'quad_' + id; scene.children.slice().forEach(function (c) { g.add(c); });
+  qPose(D.links, N, [0, 0, 0, 0], 0, 1, H); skin(id, g); return g;
+}
+function skin(id, g) {
+  var sp = SPEC[id], done = [];
+  g.traverse(function (m) { if (!m.isMesh || !m.material) return; m.castShadow = true; m.receiveShadow = true; var t = m.material;
+    if (t.name === 'q_paint') { m.userData.paint = 1; if (sp.paint !== undefined && done.indexOf(t) < 0) { done.push(t); t.color.setHex(sp.paint); } }
+    if (t.transparent) { t.depthWrite = false; m.renderOrder = 2; m.castShadow = false; } });
+}
+var touch = false; try { touch = document.body.classList.contains('touch') || 'ontouchstart' in window || !!(window.matchMedia && matchMedia('(pointer: coarse)').matches); if (/[?&]mob=0/.test(location.search)) touch = false; if (/[?&]touch/.test(location.search)) touch = true; } catch (e) {}
+var M = window.__quadM = { IDS: IDS, BIKES: BIKES, SPEC: SPEC, DATA: DATA, pose: qPose, parts: parts, stand: stand, skin: skin, light: touch, file: function (id, lo) { return 'car_' + id + (lo || touch ? '_lo' : '') + '.txt'; } };
+
+/* ---------------------------------------------------------------- the two bikes, in the shape mods/84_bikemodel.js returns */
+var BM = window.__bikeModel; if (!BM || BM.__quads) return; BM.__quads = 1;
+var DEG = Math.PI / 180, SC = {}, LD = {};
+BIKES.forEach(function (id) { var d = DATA[id], s = SPEC[id]; BM.SPEC[id] = { id: id, name: s.name, short: s.short, spec: s.spec, blurb: s.blurb, kind: s.kind, wb: d.wb, rF: d.rF, rR: d.rR, rake: d.rake, offs: 0.026, travelF: 0.26, travelR: 0.26, pivot: d.piv, seatH: d.seat[1] }; if (BM.ORDER.indexOf(id) < 0) BM.ORDER.push(id); });
+var build0 = BM.build, pose0 = BM.pose;
+BM.build = function (id, K) {
+  if (!DATA[id]) return build0(id, K);
+  if (!SC[id]) throw new Error('bike model not loaded: ' + id);
+  var d = DATA[id], src = SC[id].clone(true), N = parts(src), G = K.Group, root = new G(), ch = new G(), st = new G(), sl = new G(); root.name = 'bike_' + id; root.add(ch); ch.name = 'bike_chassis';
+  function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  st.position.set(d.axO[0], d.axO[1], d.axO[2]); ch.add(st); st.add(sl);
+  if (N.body) ch.add(N.body); if (N.steer) { N.steer.position.set(0, 0, 0); st.add(N.steer); } if (N.slider) { N.slider.position.set(0, 0, 0); sl.add(N.slider); }
+  var fw = N.fwheel, rw = N.rwheel, sw = new G(), a = sub(d.axF, d.axO), aL = sub(d.axR, d.piv); fw.position.set(a[0], a[1], a[2]); sl.add(fw);
+  sw.position.set(d.piv[0], d.piv[1], d.piv[2]); ch.add(sw); if (N.swing) { N.swing.position.set(0, 0, 0); sw.add(N.swing); } rw.position.set(aL[0], aL[1], aL[2]); sw.add(rw);
+  var L = {}; d.links.forEach(function (l) { if (N[l.n]) { ch.add(N[l.n]); L[l.n] = N[l.n]; } });
+  var tris = 0; root.traverse(function (m) { if (m.isMesh) { m.castShadow = !m.material.transparent; m.receiveShadow = true; if (m.material.transparent) { m.material.depthWrite = false; m.renderOrder = 2; } tris += m.geometry.index ? m.geometry.index.count / 3 : 0; } });
+  return { root: root, chassis: ch, steer: st, slider: sl, fWheel: fw, swing: sw, rWheel: rw, qL: L, grips: d.grips, pegs: d.pegs, seat: d.seat, axO: d.axO, axD: d.axD, piv: d.piv, aL: aL, tris: tris, spec: BM.SPEC[id], qid: id };
+};
+BM.pose = function (o, s, H) {
+  if (!o.qid) return pose0(o, s, H);
+  var d = DATA[o.qid], axD = o.axD, cf = s.cF || 0, aL = o.aL, Ls = Math.hypot(aL[1], aL[2]), y = aL[1] + (s.cR || 0);
+  if (!o._ax) o._ax = new H.V3(axD[0], axD[1], axD[2]);
+  o.steer.quaternion.setFromAxisAngle(o._ax, s.steer || 0); o.slider.position.set(axD[0] * cf, axD[1] * cf, axD[2] * cf);
+  o.fWheel.rotation.x = s.wF || 0; o.swing.rotation.x = Math.asin(Math.max(-0.99, Math.min(0.99, y / Ls))) - Math.asin(aL[1] / Ls); o.rWheel.rotation.x = s.wR || 0;
+  var t = s.cR || 0; T4[2] = T4[3] = t; qPose(d.links, o.qL, T4, 0, 1, H2(H));
+};
+var T4 = [0, 0, 0, 0], HH = null; function H2(H) { return HH && HH.V3 === H.V3 ? HH : (HH = { V3: H.V3, Q: H.Q }); }
+window.__quadBikes = { ids: BIKES,
+  need: function (id) { return !!DATA[id] && !SC[id]; },
+  /* load(id, loader): loader(file) -> promise of a parsed glTF */
+  load: function (id, loader) { if (!LD[id]) LD[id] = loader(M.file(id)).then(function (g) { SC[id] = g.scene; return g.scene; }, function (e) { LD[id] = null; throw e; }); return LD[id]; },
+  cfg: function (CFG) {
+    CFG.adv700 = { name: SPEC.adv700.name, mass: 204, rider: 78, idle: 1300, redline: 9400, limit: 9800, launch: 3600, snd: 'twin',
+      tq: [[0, 20], [1500, 38], [3000, 54], [4500, 63], [6500, 68], [8000, 65], [9000, 58], [9600, 40], [9900, 10], [11000, 4]],
+      gears: [2.85, 2.05, 1.6, 1.31, 1.13, 1], base: 6.05, eff: 0.92, shiftUp: 9100, shiftDn: 4600,
+      kF: 11000, F0F: 200, kR: 12600, F0R: 206, travel: 0.25, sag: 0.1, bumpF: 1950, rebF: 2750, bumpR: 2300, rebR: 3500,
+      cgZ: -0.047, cgY: 0.84, Iy: 60, Iz: 50, IwR: 0.7, IwF: 0.5, CdA: 0.72, brakeF: 640, brakeR: 420, mu: { tar: 1.02, sand: 0.84, sandY: 0.7 }, maxLean: 46 * DEG };
+    CFG.emx = { name: SPEC.emx.name, mass: 75, rider: 78, idle: 0, redline: 6900, limit: 7200, launch: 0, snd: 'ev',
+      tq: [[0, 42], [3400, 42], [4000, 37], [5000, 30], [6000, 25], [6800, 21], [7200, 4], [8000, 0]],
+      gears: [1], base: 8.7, eff: 0.94, shiftUp: 1e9, shiftDn: -1e9,
+      kF: 6000, F0F: 105, kR: 7000, F0R: 96, travel: 0.25, sag: 0.1, bumpF: 1080, rebF: 1500, bumpR: 1280, rebR: 1950,
+      cgZ: -0.041, cgY: 0.86, Iy: 27, Iz: 24, IwR: 0.45, IwF: 0.3, CdA: 0.52, brakeF: 370, brakeR: 250, mu: { tar: 1.02, sand: 0.86, sandY: 0.72 }, maxLean: 50 * DEG };
+  } };
+})();
+
+</script>
+<script>
+/* 86_quads_garage.js: takes the place of garage_bikes.js on the garage page. A Bikes & ATVs tab in the vehicle picker with three
+   bikes, three quads and three buggies; the picked one stands in the bay with a Ride / Drive button (drive.html?bike=<id> or ?car=<id>).
+   The HS 250 is built by mods/84_bikemodel.js, the others are files loaded when their card is first shown or picked
+   (mods/86_quads_model.js). Card pictures are rendered here, one model at a time, and kept in localStorage.
+   No parts shop and no dyno for these. ES5, fail-soft: any error leaves the garage as it was. */
 (function () {
   'use strict';
   var W = window, doc = document;
   if (W.__gbikes) return;
   W.__gbikes = { ready: false };
   var $ = function (id) { return doc.getElementById(id); };
-  var G = null, BM = null, K = null, model = null, shown = false, pick = null, tabBtn = null, panel = null, cardEl = null;
+  var G = null, BM = null, K = null, shown = false, pick = null, tabBtn = null, panel = null;
 
   function boot(n) {
     G = W.GARAGE; BM = W.__bikeModel;
@@ -11717,7 +11455,6 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
 
   function init() {
     K = kit(); if (!K) throw new Error('three constructors not found');
-    var sp = BM.SPEC.mx250;
     var css = doc.createElement('style');
     css.textContent =
       '#gs-pick[data-tab="bikes"] .gs-cars,#gs-pick[data-tab="bikes"] .gs-planes{display:none!important}#gs-pick:not([data-tab="bikes"]) .gs-bikes{display:none!important}'
@@ -11728,95 +11465,108 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       + '#gb-ride{flex:none;display:flex;align-items:center;justify-content:center;min-width:110px;min-height:48px;padding:0 18px;border-radius:12px;background:var(--accent,#ffb400);color:#111;'
       + 'font:800 16px/1 var(--font-d,sans-serif);letter-spacing:.14em;text-transform:uppercase;text-decoration:none}'
       + '#gb-pickb{flex:none;min-height:48px;padding:0 14px;border-radius:12px;border:1px solid rgba(255,180,0,.55);background:transparent;color:var(--accent,#ffb400);font:600 13px/1 var(--font-d,sans-serif);letter-spacing:.1em;text-transform:uppercase}'
-      + '@media (max-width:560px){#gb-panel{gap:10px;padding:9px 10px 9px 14px}#gb-panel b{font-size:15px}#gb-panel span{font-size:10.5px}#gb-ride{min-width:84px}#gb-pickb{padding:0 10px}}';
+      + 'body.gb-on #bottom,body.gb-on #gu-sheet,body.gb-on #tach,body.gb-on #gs-change,body.gb-on #top .plate,body.gb-on #top .name>.spec,body.gb-on #dcf{display:none!important}body.gb-on .gs-title,body.gb-on .gs-spec{display:block}#gb-panel{width:max-content}#gb-panel .t{max-width:46vw}'
+      + '.gs-card.gb-load{opacity:.55}.gs-bikes{grid-auto-rows:auto!important}.gs-bikes .gs-card{height:auto!important;max-height:none!important;padding-bottom:8px}#gs-pick .gs-tabs button{white-space:nowrap}@media (max-width:560px){#gb-panel{width:calc(100vw - 24px);box-sizing:border-box}#gb-panel .t{flex:1 1 auto}#gb-pickb,#gb-ride{min-width:76px!important;padding:0 10px!important;letter-spacing:.06em!important}#gs-pick .gs-tabs button{letter-spacing:.04em;padding-left:10px;padding-right:10px}#gb-panel{gap:10px;padding:9px 10px 9px 14px}#gb-panel b{font-size:15px}#gb-panel span{font-size:10.5px}#gb-ride{min-width:84px}#gb-pickb{padding:0 10px}}';
     doc.head.appendChild(css);
 
     /* tab + panel of cards */
     var tabs = pick.querySelector('.gs-tabs');
-    tabBtn = doc.createElement('button'); tabBtn.type = 'button'; tabBtn.setAttribute('role', 'tab'); tabBtn.dataset.tab = 'bikes'; tabBtn.setAttribute('aria-controls', 'gs-bikes'); tabBtn.setAttribute('aria-selected', 'false'); tabBtn.tabIndex = -1; tabBtn.textContent = 'Bikes';
+    tabBtn = doc.createElement('button'); tabBtn.type = 'button'; tabBtn.setAttribute('role', 'tab'); tabBtn.dataset.tab = 'bikes'; tabBtn.setAttribute('aria-controls', 'gs-bikes'); tabBtn.setAttribute('aria-selected', 'false'); tabBtn.tabIndex = -1; tabBtn.textContent = 'Bikes & ATVs';
     tabs.appendChild(tabBtn);
     var list = doc.createElement('div'); list.className = 'gs-cards gs-bikes'; list.id = 'gs-bikes'; list.setAttribute('role', 'tabpanel');
     var planes = pick.querySelector('.gs-planes'); if (planes && planes.parentNode) planes.parentNode.insertBefore(list, planes.nextSibling); else pick.appendChild(list);
-    cardEl = doc.createElement('button'); cardEl.type = 'button'; cardEl.className = 'gs-card'; cardEl.dataset.id = 'mx250';
-    cardEl.innerHTML = '<span class="gs-img"></span><span class="gs-txt"><b></b><span class="gs-sp"></span><span class="gs-tag"></span></span>';
-    cardEl.querySelector('b').textContent = sp.name; cardEl.querySelector('.gs-sp').textContent = sp.spec; cardEl.querySelector('.gs-tag').textContent = 'Motocross';
-    cardEl.setAttribute('aria-label', sp.name + ': bring it into the bay');
-    list.appendChild(cardEl);
+    var QM = W.__quadM, all = [['Bikes', ['mx250'].concat(QM ? QM.BIKES : [])]]; if (QM) { all.push(['Quads', QM.IDS.filter(function (i) { return QM.SPEC[i].cls === 'Quad'; })]); all.push(['Buggies', QM.IDS.filter(function (i) { return QM.SPEC[i].cls === 'Buggy'; })]); }
+    all.forEach(function (grp) {
+      grp[1].forEach(function (id) {
+        var s = specOf(id), c = doc.createElement('button'); c.type = 'button'; c.className = 'gs-card'; c.dataset.id = id;
+        c.innerHTML = '<span class="gs-img"></span><span class="gs-txt"><b></b><span class="gs-sp"></span><span class="gs-tag"></span></span>';
+        c.querySelector('b').textContent = s.name; c.querySelector('.gs-sp').textContent = s.spec; c.querySelector('.gs-tag').textContent = s.kind;
+        c.setAttribute('aria-label', s.name + ', ' + s.kind + ': bring it into the bay'); list.appendChild(c); cardOf[id] = c;
+        c.addEventListener('click', function () { showBike(true, id); });
+      });
+    });
     function selectTab() {
       pick.dataset.tab = 'bikes';
       var bs = tabs.querySelectorAll('button'); for (var i = 0; i < bs.length; i++) { var on = bs[i] === tabBtn; bs[i].setAttribute('aria-selected', on ? 'true' : 'false'); bs[i].tabIndex = on ? 0 : -1; }
     }
-    tabBtn.addEventListener('click', selectTab);
+    tabBtn.addEventListener('click', function () { selectTab(); thumbs(); });
     /* the picker's own tab switch resets data-tab: keep my tab's state in step */
     try { new MutationObserver(function () { if (pick.dataset.tab !== 'bikes') { tabBtn.setAttribute('aria-selected', 'false'); tabBtn.tabIndex = -1; } }).observe(pick, { attributes: true, attributeFilter: ['data-tab'] }); } catch (e) {}
-    cardEl.addEventListener('click', function () { showBike(true); });
     /* a car card or the empty-bay button: the bike rolls out */
-    pick.addEventListener('click', function (e) { var t = e.target; if (!t || !t.closest) return; if (t.closest('.gs-cars .gs-card') || t.closest('#gs-out')) showBike(false); }, true);
+    pick.addEventListener('click', function (e) { var t = e.target; if (selfOut || !t || !t.closest) return; if (t.closest('.gs-cars .gs-card') || t.closest('#gs-out')) showBike(false); }, true);
 
     panel = doc.createElement('div'); panel.id = 'gb-panel';
     panel.innerHTML = '<div class="t"><b></b><span></span></div><button type="button" id="gb-pickb">Change</button><a id="gb-ride" href="drive.html?bike=mx250">Ride</a>';
-    panel.querySelector('b').textContent = sp.name; panel.querySelector('span').textContent = sp.spec;
     doc.body.appendChild(panel);
     var ride = panel.querySelector('#gb-ride');
-    ride.addEventListener('click', function () { var q = ''; try { q = W.__hsMode && W.__hsMode.q ? W.__hsMode.q() : ''; } catch (e) {} ride.setAttribute('href', 'drive.html?bike=mx250' + (q || '')); try { localStorage.setItem('jk-bike', 'mx250'); } catch (e) {} });
-    panel.querySelector('#gb-pickb').addEventListener('click', function () { doc.body.classList.add('gs-pick'); requestAnimationFrame(function () { requestAnimationFrame(function () { pick.classList.add('in'); }); }); selectTab(); });
+    ride.addEventListener('click', function () { var q = ''; try { q = W.__hsMode && W.__hsMode.q ? W.__hsMode.q() : ''; } catch (e) {} ride.setAttribute('href', href(curId) + (q || '')); try { if (isCar(curId)) localStorage.setItem('jk-car', curId); else localStorage.setItem('jk-bike', curId); } catch (e) {} });
+    panel.querySelector('#gb-pickb').addEventListener('click', function () { doc.body.classList.add('gs-pick'); requestAnimationFrame(function () { requestAnimationFrame(function () { pick.classList.add('in'); }); }); selectTab(); thumbs(); });
 
-    try { thumb(); } catch (e) { if (W.console) console.warn('garage bikes thumb', e); }
-    W.__gbikes = { ready: true, show: showBike, model: function () { return model; }, tab: selectTab, shown: function () { return shown; } };
+    for (var k in cardOf) { var u = null; try { u = localStorage.getItem(TK + k); } catch (e) {} if (u) paintCard(k, u); }
+    W.__gbikes = { ready: true, show: showBike, model: function () { return models[curId]; }, get: getModel, thumbs: thumbs, cur: function () { return curId; }, ids: function () { return Object.keys(cardOf); }, tab: selectTab, shown: function () { return shown; } };
   }
 
-  function getModel() {
-    if (model) return model;
-    model = BM.build('mx250', K); model.root.name = 'gbike_mx250'; model.root.visible = false;
-    model.root.traverse(function (m) { if (!m.isMesh) return; m.receiveShadow = false; if (m.material && m.material.envMapIntensity !== undefined && !m.material.map) m.material.envMapIntensity = 0.9; });
-    BM.pose(model, { steer: 0.22, cF: 0, cR: 0, wF: 0, wR: 0.4 }, { V3: G.T.Vec3, Q: model.root.quaternion.constructor });
-    G.scene.add(model.root);
-    return model;
+  var selfOut = false, cardOf = {}, models = {}, wait = {}, curId = 'mx250', TK = 'jk-qthumb2-', tBusy = false;
+  function isCar(id) { return !!(W.__quadM && W.__quadM.IDS.indexOf(id) >= 0); }
+  function specOf(id) { var q = W.__quadM && W.__quadM.SPEC[id]; return q || { name: BM.SPEC.mx250.name, spec: BM.SPEC.mx250.spec, kind: 'Motocross', cls: 'Bike' }; }
+  function href(id) { return isCar(id) ? 'drive.html?car=' + id : 'drive.html?bike=' + id; }
+  function big(id) { return id === 'bx2' ? 1.35 : id === 'bx4' ? 1.6 : id === 'rail' ? 1.45 : 1; }
+  function helpers() { return { V3: G.T.Vec3, Q: G.scene.quaternion.constructor }; }
+  function glb(file) { return fetch(file).then(function (r) { if (!r.ok) throw new Error(file + ' ' + r.status); return r.text(); }).then(function (t) { var b = atob(t.trim()), n = b.length, a = new Uint8Array(n), i; for (i = 0; i < n; i++) a[i] = b.charCodeAt(i); return new Promise(function (y, x) { G.loader.parse(a.buffer, '', y, x); }); }); }
+  function finish(id, root) { root.name = 'gbike_' + id; root.visible = false; root.traverse(function (m) { if (!m.isMesh) return; m.receiveShadow = false; if (m.material && m.material.envMapIntensity !== undefined && !m.material.map) m.material.envMapIntensity = 0.9; }); G.scene.add(root); return (models[id] = { root: root }); }
+  /* promise of the model, already in the scene (hidden) */
+  function getModel(id) {
+    if (models[id]) return Promise.resolve(models[id]); if (wait[id]) return wait[id];
+    var H = helpers();
+    function bike() { var o = BM.build(id, K); BM.pose(o, { steer: 0.22, cF: 0, cR: 0, wF: 0, wR: 0.4 }, H); return finish(id, o.root); }
+    if (id === 'mx250') wait[id] = new Promise(function (y) { y(bike()); });
+    else if (!isCar(id)) wait[id] = W.__quadBikes.load(id, glb).then(bike);
+    else wait[id] = glb(W.__quadM.file(id)).then(function (g) { var r = W.__quadM.stand(id, g.scene, K.Group, H); ['wheelFL', 'wheelFR', 'brakeFL', 'brakeFR'].forEach(function (n) { var o = r.getObjectByName(n); if (o) o.rotation.y = 0.2; }); return finish(id, r); });
+    wait[id].catch(function () { wait[id] = null; }); return wait[id];
   }
   var titleT = 0;
-  function paintTitle() {
-    if (!shown) return; var sp = BM.SPEC.mx250;
-    var t = doc.querySelector('.gs-title'), s = doc.querySelector('.gs-spec');
-    if (t && t.textContent !== sp.name) t.textContent = sp.name; if (s && s.textContent !== '250 cc two-stroke · motocross') s.textContent = '250 cc two-stroke · motocross';
-  }
-  function showBike(on) {
-    var o = getModel();
-    if (on) {
-      /* empty the bay first (the car drives out), then the bike is there */
-      var out = $('gs-out'); if (out && !doc.body.classList.contains('gs-noCar')) { try { out.click(); } catch (e) {} }
-      o.root.visible = true; o.root.position.set(0, 0, 0); o.root.rotation.set(0, -0.35, 0); shown = true;
-      doc.body.classList.add('gb-on');
+  function txt(sel, t) { var e = doc.querySelector(sel); if (e && e.textContent !== t) e.textContent = t; }
+  function paintTitle() { if (!shown) return; var s = specOf(curId); txt('.gs-title', s.name); txt('.gs-spec', s.kind); }
+  function paintPanel() { var s = specOf(curId); panel.querySelector('b').textContent = s.name; panel.querySelector('span').textContent = s.spec; var r = panel.querySelector('#gb-ride'); r.textContent = s.cls === 'Buggy' ? 'Drive' : 'Ride'; r.setAttribute('href', href(curId)); }
+  function hideAll() { for (var k in models) models[k].root.visible = false; }
+  function shadow() { try { G.renderer.shadowMap.needsUpdate = true; } catch (e) {} }
+  /* the car drives out; if it is still busy rolling in, ask again until the bay is empty. Its buttons stay hidden meanwhile */
+  function emptyBay(n) { if (!shown && n) return; var out = $('gs-out'); if (out && !doc.body.classList.contains('gs-noCar')) { selfOut = true; try { out.click(); } catch (e) {} selfOut = false; } if (n < 40) setTimeout(function () { emptyBay(n + 1); }, 400); }
+  function showBike(on, id) {
+    if (!on) { hideAll(); shown = false; doc.body.classList.remove('gb-on'); clearInterval(titleT); shadow(); return; }
+    curId = id || curId; var want = curId, card = cardOf[want]; if (card) card.classList.add('gb-load');
+    getModel(want).then(function (o) {
+      if (card) card.classList.remove('gb-load'); if (want !== curId) return;
+      /* empty the bay first (the car drives out), then this one is there */
+      emptyBay(0);
+      hideAll(); o.root.visible = true; o.root.position.set(0, 0, 0); o.root.rotation.set(0, -0.35, 0); shown = true; doc.body.classList.add('gb-on'); paintPanel();
       pick.classList.remove('in'); setTimeout(function () { doc.body.classList.remove('gs-pick'); }, 230);
-      try { if (G.cam) G.cam([2.9, 1.25, 2.6], [0, 0.62, 0]); } catch (e) {}
-      try { G.renderer.shadowMap.needsUpdate = true; } catch (e) {}
-      clearInterval(titleT); titleT = setInterval(paintTitle, 400); paintTitle();
-    } else {
-      o.root.visible = false; shown = false; doc.body.classList.remove('gb-on'); clearInterval(titleT);
-      try { G.renderer.shadowMap.needsUpdate = true; } catch (e) {}
-    }
+      var k = big(want), nar = innerWidth < innerHeight ? (k > 1 ? 1.75 : 1.45) : 1; try { if (G.cam) G.cam([2.9 * k * nar, 1.25 * (k > 1 ? 1.2 : 1), 2.6 * k * nar], [0, k > 1 ? 0.8 : 0.62, 0]); } catch (e) {}
+      shadow(); clearInterval(titleT); titleT = setInterval(paintTitle, 400); paintTitle(); thumbOf(want, o);
+    }, function () { if (card) card.classList.remove('gb-load'); txt('.gs-spec', 'Could not load ' + specOf(want).name); });
   }
-  /* thumbnail: render the bike alone with the bay's studio light, copy the pixels in the same task, then redraw the bay */
-  function thumb() {
-    var o = getModel(), sc = G.scene, R = G.renderer, cam = G.camera.clone(), hid = [], i;
-    for (i = 0; i < sc.children.length; i++) { var c = sc.children[i]; if (c !== o.root && !c.isLight && c.visible) { c.visible = false; hid.push(c); } }
-    var was = o.root.visible; o.root.visible = true; o.root.rotation.set(0, -0.5, 0);
-    var cv = R.domElement, w = cv.width, h = cv.height;
-    cam.aspect = w / h; cam.fov = 26; cam.position.set(3.4, 1.35, 3.0); cam.lookAt(0, 0.62, 0); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
-    var url = '';
+  function paintCard(id, url) { var c = cardOf[id]; if (c) c.querySelector('.gs-img').style.backgroundImage = 'url(' + url + ')'; }
+  /* pictures for the cards that have none yet, one after the other while the tab is open */
+  function thumbs() {
+    if (tBusy) return; var ids = Object.keys(cardOf).filter(function (id) { return !cardOf[id].dataset.pic && !cardOf[id].querySelector('.gs-img').style.backgroundImage; }); if (!ids.length) return; tBusy = true;
+    (function next() { var id = ids.shift(); if (!id || pick.dataset.tab !== 'bikes') { tBusy = false; return; } getModel(id).then(function (o) { thumbOf(id, o); setTimeout(next, 60); }, function () { setTimeout(next, 60); }); })();
+  }
+  /* thumbnail: render the model alone with the bay's studio light, copy the pixels in the same task, then redraw the bay */
+  function thumbOf(id, o) {
+    if (cardOf[id].dataset.pic) return; cardOf[id].dataset.pic = '1';
+    var sc = G.scene, R = G.renderer, cam = G.camera.clone(), hid = [], i, r = o.root, k = big(id);
+    for (i = 0; i < sc.children.length; i++) { var c = sc.children[i]; if (c !== r && !c.isLight && c.visible) { c.visible = false; hid.push(c); } }
+    var was = r.visible, ry = r.rotation.y; r.visible = true; r.rotation.set(0, -0.5, 0);
+    var cv = R.domElement, w = cv.width, h = cv.height, url = ''; k *= Math.max(1, h * 1.6 * 0.78 / w);   /* a tall phone screen sees less to the sides: step back */
+    cam.aspect = w / h; cam.fov = 26; cam.position.set(3.4 * k, big(id) > 1 ? 1.62 : 1.35 * Math.sqrt(k), 3.0 * k); cam.lookAt(0, big(id) > 1 ? 0.82 : 0.62, 0); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
     try {
       R.render(sc, cam);
-      var tw = 400, th = 250, c2 = doc.createElement('canvas'); c2.width = tw; c2.height = th; var g = c2.getContext('2d');
-      /* crop the middle of the frame to the card's shape */
-      var cw = Math.min(w, h * tw / th * 0.62), ch = cw * th / tw;
-      g.drawImage(cv, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, tw, th);
-      url = c2.toDataURL('image/jpeg', 0.86);
-    } finally {
-      for (i = 0; i < hid.length; i++) hid[i].visible = true;
-      o.root.visible = was; o.root.rotation.set(0, -0.35, 0);
-      try { R.render(sc, G.camera); } catch (e) {}
+      var tw = 400, th = 250, c2 = doc.createElement('canvas'); c2.width = tw; c2.height = th; var g = c2.getContext('2d'), cw = Math.min(w, h * tw / th * 0.78), ch = cw * th / tw;
+      g.drawImage(cv, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, tw, th); url = c2.toDataURL('image/jpeg', 0.84);
+    } catch (e) {} finally {
+      for (i = 0; i < hid.length; i++) hid[i].visible = true; r.visible = was; r.rotation.set(0, ry, 0); try { R.render(sc, G.camera); } catch (e) {}
     }
-    if (url) cardEl.querySelector('.gs-img').style.backgroundImage = 'url(' + url + ')';
-    W.__gbikesThumb = url;
+    if (url) { paintCard(id, url); try { localStorage.setItem(TK + id, url); } catch (e) {} }
   }
 })();
 
