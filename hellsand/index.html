@@ -4079,7 +4079,7 @@ window.__hsCombat = false;
   var isDrive = !!(doc.getElementById('hud') || doc.getElementById('pad-l')) || /drive\.html/i.test(location.pathname);
   var q = null; try { q = new URLSearchParams(location.search).get('mode'); } catch (e) {}
   /* people who chose Free roam before 4.0 chose "no enemies", not "no highway": everyone starts in Traffic Run once */
-  var mode = lsGet('jk-mode'); if (lsGet('jk-mode-v') !== '4') { if (!(W.__hsCombat && mode === 'battle')) mode = 'run'; lsSet('jk-mode-v', '4'); }
+  var mode = lsGet('jk-mode'); if (lsGet('jk-mode-v') !== '5') { if (!(W.__hsCombat && mode === 'battle')) mode = 'run'; lsSet('jk-mode-v', '5'); }
   if (!ok(mode)) mode = 'run';
   var fromUrl = ok(q); if (fromUrl) mode = q;
   function store(m) { lsSet('jk-mode', m); lsSet('jk-war', m === 'battle' ? '1' : '0'); }
