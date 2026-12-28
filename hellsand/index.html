@@ -4055,11 +4055,11 @@ body.clean .gsheet{display:none!important}
 </script>
 
 <script>
-/* mode_pick.js: how you play: Traffic Run (default), Free drive, Race. Loaded first on both pages (garage and drive.html).
+/* mode_pick.js: how you play: Traffic Run (default), Free drive, Race, Battle. Loaded first on both pages (garage and drive.html).
 
    ===== THE COMBAT SWITCH ===== everything of the war zone (weapons, zombies, raiders, jets, loot, battle events) is on the shelf:
-   it is not in the page, only in the file war_mods.txt, which is fetched when this one line says true. */
-window.__hsCombat = false;
+   in the file war_mods.txt, fetched the first time Battle is chosen, so the other modes stay as light as before. false = no Battle at all. */
+window.__hsCombat = true;
 /* - Nothing is asked at the start: the game opens in the last mode, a new player in Traffic Run. An old stored 'battle' becomes 'run'.
    - The card with the tiles opens from the garage's Mode button and from Menu > Drive > Game mode (window.__hsMode.open()).
      Touch, mouse, keyboard (arrows, Enter, 1 / 2 / 3, Esc keeps the choice), controller (D-pad or stick, A chooses, B closes).
@@ -4089,19 +4089,19 @@ window.__hsCombat = false;
   function warApi() { var w = W.__war; return w && w.core && w.setOn ? w : null; }
   function set(m, quiet) {
     if (!ok(m)) return mode;
-    var ch = m !== mode; mode = m; store(m); 
+    var ch = m !== mode; mode = m; store(m); if (m === 'battle') loadWar();
     var w = warApi();
     if (w && w.on() !== (m === 'battle')) { syncing = true; try { w.setOn(m === 'battle', true); } catch (e) {} syncing = false; }
     if (ch) emit(); else paintPill();
     return mode;
   }
   /* the war core is the source of truth on drive.html once it is up: Menu / quick wheel toggles land here */
-  if (W.__hsCombat) (function hook(n) {
+  function hookWar() { (function hook(n) {
     var w = warApi();
     if (!w) { if (n < 600) setTimeout(function () { hook(n + 1); }, 400); return; }
     if (mode && w.on() !== (mode === 'battle')) { syncing = true; try { w.setOn(mode === 'battle', true); } catch (e) {} syncing = false; }
     w.onToggle(function (on) { var m = on ? 'battle' : (mode === 'battle' ? 'free' : mode); if (m === mode) return; mode = m; store(m); if (!syncing) emit(); });
-  })(0);
+  })(0); }
 
   /* ---------------------------------------------------------------- the card */
   var css = '#hs-mode{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 18px) calc(env(safe-area-inset-right,0px) + 18px) calc(env(safe-area-inset-bottom,0px) + 18px) calc(env(safe-area-inset-left,0px) + 18px);' +
@@ -4151,9 +4151,20 @@ window.__hsCombat = false;
   var ART_RACE = '<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="hmQ1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#122a3a"/><stop offset="1" stop-color="#e2a860"/></linearGradient></defs><rect width="400" height="120" fill="url(#hmQ1)"/>' +
     '<path d="M0 118 C80 88 150 104 210 112 S330 90 400 108 V220 H0Z" fill="#8a4c22"/><path d="M190 112 L212 112 L420 220 L-20 220Z" fill="#26292f"/><g fill="#f1f1ea"><path d="M164 126h12v5h-12zM188 126h12v5h-12zM212 126h12v5h-12zM236 126h8v5h-8zM174 131h13v5h-13zM199 131h13v5h-13zM224 131h13v5h-13z"/></g>' +
     '<g stroke="#e9ecef" stroke-width="3"><path d="M148 130V60M254 130V60"/></g><rect x="148" y="58" width="106" height="16" fill="#ffb400"/><g fill="#0c0d10"><path d="M96 168 h52 l5 16 v16 h-62 v-16z"/><path d="M226 154 h44 l4 14 v13 h-52 v-13z"/></g><g fill="#ff3b28"><rect x="93" y="183" width="12" height="4"/><rect x="139" y="183" width="12" height="4"/><rect x="224" y="167" width="10" height="3"/><rect x="262" y="167" width="10" height="3"/></g></svg>';
-  var ART_BATTLE = W.__hsCombat ? '<svg viewBox="0 0 400 220"><rect width="400" height="220" fill="#7a1c10"/></svg>' : '';
+  var ART_BATTLE = '<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs>' +
+    '<linearGradient id="hmB1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a0b0b"/><stop offset=".6" stop-color="#7a1c10"/><stop offset="1" stop-color="#e2541f"/></linearGradient>' +
+    '<radialGradient id="hmF" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffe2a0"/><stop offset=".35" stop-color="#ff7a24"/><stop offset="1" stop-color="#ff7a24" stop-opacity="0"/></radialGradient>' +
+    '<linearGradient id="hmSm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c0c0e" stop-opacity=".9"/><stop offset="1" stop-color="#3a2a24" stop-opacity=".2"/></linearGradient></defs>' +
+    '<rect width="400" height="220" fill="url(#hmB1)"/>' +
+    '<path d="M60 30 C40 60 90 80 70 120 L120 120 C110 90 140 60 110 30Z" fill="url(#hmSm)"/><path d="M250 0 C230 40 290 60 260 120 L320 120 C300 80 330 40 300 0Z" fill="url(#hmSm)" opacity=".8"/>' +
+    '<path d="M0 150 V112 H22 V96 H40 V120 H58 V78 L66 70 L74 78 V122 H92 V104 H118 V140 H134 V88 L150 84 V132 H170 V110 H196 V128 H214 V60 L226 52 V70 L238 66 V132 H262 V100 H282 V122 H300 V82 H322 V118 H342 V96 H366 V124 H384 V108 H400 V150Z" fill="#0d0d10"/>' +
+    '<circle cx="232" cy="112" r="40" fill="url(#hmF)" opacity=".9"/><circle cx="70" cy="120" r="26" fill="url(#hmF)" opacity=".7"/>' +
+    '<path d="M0 150 C80 140 150 146 220 152 S340 142 400 148 V220 H0Z" fill="#2a1a14"/><path d="M0 176 C90 164 170 172 240 178 S350 168 400 174 V220 H0Z" fill="#3b261b"/>' +
+    '<g stroke="#ffd27a" stroke-width="2" stroke-linecap="round" opacity=".9"><path d="M30 200 L120 140"/><path d="M60 214 L150 156" opacity=".6"/><path d="M380 70 L330 96"/></g>' +
+    '<g transform="translate(330 40)" fill="#0d0d10"><path d="M0 8 L22 6 L30 0 L32 6 L44 7 L32 10 L30 16 L22 10 L0 9Z"/></g>' +
+    '<g transform="translate(200 120)" fill="none" stroke="#fff" stroke-width="2" opacity=".75"><circle r="20"/><path d="M0 -30 V-12 M0 12 V30 M-30 0 H-12 M12 0 H30"/></g></svg>';
   function addCss() { if (doc.getElementById('hs-mode-css')) return; var st = doc.createElement('style'); st.id = 'hs-mode-css'; st.textContent = css; (doc.head || doc.documentElement).appendChild(st); }
-  var TILES = { run: [ART_RUN, 'The highway, dense traffic, high speed. Close passes score, a crash loses it.', ['Close passes', 'Combo', 'Best of the day']], free: [ART_FREE, 'Desert, city, mountains and planes at your own pace. No score on screen.', ['Explore', 'Dunes', 'Planes']], race: [ART_RACE, 'Sprints on the highway or across the dunes, against friends or your own best.', ['Rolling start', 'Live gap', 'Ghost of your best']], battle: [ART_BATTLE, 'The war zone.', []] };
+  var TILES = { run: [ART_RUN, 'The highway, dense traffic, high speed. Close passes score, a crash loses it.', ['Close passes', 'Combo', 'Best of the day']], free: [ART_FREE, 'Desert, city, mountains and planes at your own pace. No score on screen.', ['Explore', 'Dunes', 'Planes']], race: [ART_RACE, 'Sprints on the highway or across the dunes, against friends or your own best.', ['Rolling start', 'Live gap', 'Ghost of your best']], battle: [ART_BATTLE, 'The war zone: zombies, raider convoys, jets with missiles, guns on your car, a squad and loot.', ['Weapons', 'Squad', 'Salvage']] };
   var ui = null, foc = 0, openNow = false, onPick = null, padPrev = [], padT = 0, raf = 0;
   function build() {
     if (ui) return ui;
@@ -4255,8 +4266,18 @@ window.__hsCombat = false;
       if (!isDrive) garage();
     } catch (e) {}
   }
-  /* the shelf: only read when the switch above is true */
-  if (W.__hsCombat) fetch('war_mods.txt').then(function (r) { return r.text(); }).then(function (t) { t.split('/*@@war-mod@@').slice(1).forEach(function (x) { var i = x.indexOf('*/'), where = x.slice(0, i).trim().split(' ')[0]; if (where === 'garage' && isDrive || where === 'drive' && !isDrive) return; var sc = doc.createElement('script'); sc.textContent = x.slice(i + 2); (doc.body || doc.documentElement).appendChild(sc); }); }).catch(function (e) { console.warn('war', e); });
+  /* Battle's code comes in once, the first time it is needed */
+  var warSt = 0;
+  function say(t) { try { W.__driveAddon.say(t); } catch (e) {} }
+  function loadWar() {
+    if (warSt || !W.__hsCombat) return; warSt = 1; if (isDrive) say('Loading Battle');
+    fetch('war_mods.txt').then(function (r) { if (!r.ok) throw new Error('war_mods ' + r.status); return r.text(); }).then(function (t) {
+      t.split('/*@@war-mod@@').slice(1).forEach(function (x) { var i = x.indexOf('*/'), where = x.slice(0, i).trim().split(' ')[0]; if (where === 'garage' && isDrive || where === 'drive' && !isDrive) return; var sc = doc.createElement('script'); sc.textContent = x.slice(i + 2); (doc.body || doc.documentElement).appendChild(sc); });
+      warSt = 2; if (isDrive) hookWar(); else emit();
+    }).catch(function (e) { warSt = 0; console.warn('war', e); if (isDrive) { say('Battle could not load. Check the connection and pick it again'); if (mode === 'battle') set('free'); } });
+  }
+  W.__hsMode.war = function () { return warSt; };
+  if (mode === 'battle') { if (isDrive) loadWar(); else if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', loadWar); else loadWar(); }
   if (doc.body) start(); else doc.addEventListener('DOMContentLoaded', start);
 })();
 
@@ -8632,7 +8653,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
 
     /* ================================================================ build changes */
     function catSlots(c) { if (!cur) return []; return U.catalog(cur).filter(function (s) { return s.cat === c; }); }
-    function freeRoam() { try { return !!(W.__hsMode && W.__hsMode.get() === 'free'); } catch (e) { return false; } }
+    function freeRoam() { try { return !!(W.__hsMode && W.__hsMode.get() !== 'battle'); } catch (e) { return false; } }
     function cats() { var L = U.CATS.filter(function (c) { return catSlots(c[0]).length; }); if (wList(cur).length && !freeRoam()) L = L.concat([['weapons', 'Weapons']]); return L; }
     function commit() {
       U.save(cur, build); saveLoadout(cur, lo);

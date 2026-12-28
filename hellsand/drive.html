@@ -10882,11 +10882,11 @@ boot();
 </script>
 <script>
 /* Drive mod: mode_pick.js */
-/* mode_pick.js: how you play: Traffic Run (default), Free drive, Race. Loaded first on both pages (garage and drive.html).
+/* mode_pick.js: how you play: Traffic Run (default), Free drive, Race, Battle. Loaded first on both pages (garage and drive.html).
 
    ===== THE COMBAT SWITCH ===== everything of the war zone (weapons, zombies, raiders, jets, loot, battle events) is on the shelf:
-   it is not in the page, only in the file war_mods.txt, which is fetched when this one line says true. */
-window.__hsCombat = false;
+   in the file war_mods.txt, fetched the first time Battle is chosen, so the other modes stay as light as before. false = no Battle at all. */
+window.__hsCombat = true;
 /* - Nothing is asked at the start: the game opens in the last mode, a new player in Traffic Run. An old stored 'battle' becomes 'run'.
    - The card with the tiles opens from the garage's Mode button and from Menu > Drive > Game mode (window.__hsMode.open()).
      Touch, mouse, keyboard (arrows, Enter, 1 / 2 / 3, Esc keeps the choice), controller (D-pad or stick, A chooses, B closes).
@@ -10916,19 +10916,19 @@ window.__hsCombat = false;
   function warApi() { var w = W.__war; return w && w.core && w.setOn ? w : null; }
   function set(m, quiet) {
     if (!ok(m)) return mode;
-    var ch = m !== mode; mode = m; store(m); 
+    var ch = m !== mode; mode = m; store(m); if (m === 'battle') loadWar();
     var w = warApi();
     if (w && w.on() !== (m === 'battle')) { syncing = true; try { w.setOn(m === 'battle', true); } catch (e) {} syncing = false; }
     if (ch) emit(); else paintPill();
     return mode;
   }
   /* the war core is the source of truth on drive.html once it is up: Menu / quick wheel toggles land here */
-  if (W.__hsCombat) (function hook(n) {
+  function hookWar() { (function hook(n) {
     var w = warApi();
     if (!w) { if (n < 600) setTimeout(function () { hook(n + 1); }, 400); return; }
     if (mode && w.on() !== (mode === 'battle')) { syncing = true; try { w.setOn(mode === 'battle', true); } catch (e) {} syncing = false; }
     w.onToggle(function (on) { var m = on ? 'battle' : (mode === 'battle' ? 'free' : mode); if (m === mode) return; mode = m; store(m); if (!syncing) emit(); });
-  })(0);
+  })(0); }
 
   /* ---------------------------------------------------------------- the card */
   var css = '#hs-mode{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 18px) calc(env(safe-area-inset-right,0px) + 18px) calc(env(safe-area-inset-bottom,0px) + 18px) calc(env(safe-area-inset-left,0px) + 18px);' +
@@ -10978,9 +10978,20 @@ window.__hsCombat = false;
   var ART_RACE = '<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="hmQ1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#122a3a"/><stop offset="1" stop-color="#e2a860"/></linearGradient></defs><rect width="400" height="120" fill="url(#hmQ1)"/>' +
     '<path d="M0 118 C80 88 150 104 210 112 S330 90 400 108 V220 H0Z" fill="#8a4c22"/><path d="M190 112 L212 112 L420 220 L-20 220Z" fill="#26292f"/><g fill="#f1f1ea"><path d="M164 126h12v5h-12zM188 126h12v5h-12zM212 126h12v5h-12zM236 126h8v5h-8zM174 131h13v5h-13zM199 131h13v5h-13zM224 131h13v5h-13z"/></g>' +
     '<g stroke="#e9ecef" stroke-width="3"><path d="M148 130V60M254 130V60"/></g><rect x="148" y="58" width="106" height="16" fill="#ffb400"/><g fill="#0c0d10"><path d="M96 168 h52 l5 16 v16 h-62 v-16z"/><path d="M226 154 h44 l4 14 v13 h-52 v-13z"/></g><g fill="#ff3b28"><rect x="93" y="183" width="12" height="4"/><rect x="139" y="183" width="12" height="4"/><rect x="224" y="167" width="10" height="3"/><rect x="262" y="167" width="10" height="3"/></g></svg>';
-  var ART_BATTLE = W.__hsCombat ? '<svg viewBox="0 0 400 220"><rect width="400" height="220" fill="#7a1c10"/></svg>' : '';
+  var ART_BATTLE = '<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs>' +
+    '<linearGradient id="hmB1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a0b0b"/><stop offset=".6" stop-color="#7a1c10"/><stop offset="1" stop-color="#e2541f"/></linearGradient>' +
+    '<radialGradient id="hmF" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffe2a0"/><stop offset=".35" stop-color="#ff7a24"/><stop offset="1" stop-color="#ff7a24" stop-opacity="0"/></radialGradient>' +
+    '<linearGradient id="hmSm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c0c0e" stop-opacity=".9"/><stop offset="1" stop-color="#3a2a24" stop-opacity=".2"/></linearGradient></defs>' +
+    '<rect width="400" height="220" fill="url(#hmB1)"/>' +
+    '<path d="M60 30 C40 60 90 80 70 120 L120 120 C110 90 140 60 110 30Z" fill="url(#hmSm)"/><path d="M250 0 C230 40 290 60 260 120 L320 120 C300 80 330 40 300 0Z" fill="url(#hmSm)" opacity=".8"/>' +
+    '<path d="M0 150 V112 H22 V96 H40 V120 H58 V78 L66 70 L74 78 V122 H92 V104 H118 V140 H134 V88 L150 84 V132 H170 V110 H196 V128 H214 V60 L226 52 V70 L238 66 V132 H262 V100 H282 V122 H300 V82 H322 V118 H342 V96 H366 V124 H384 V108 H400 V150Z" fill="#0d0d10"/>' +
+    '<circle cx="232" cy="112" r="40" fill="url(#hmF)" opacity=".9"/><circle cx="70" cy="120" r="26" fill="url(#hmF)" opacity=".7"/>' +
+    '<path d="M0 150 C80 140 150 146 220 152 S340 142 400 148 V220 H0Z" fill="#2a1a14"/><path d="M0 176 C90 164 170 172 240 178 S350 168 400 174 V220 H0Z" fill="#3b261b"/>' +
+    '<g stroke="#ffd27a" stroke-width="2" stroke-linecap="round" opacity=".9"><path d="M30 200 L120 140"/><path d="M60 214 L150 156" opacity=".6"/><path d="M380 70 L330 96"/></g>' +
+    '<g transform="translate(330 40)" fill="#0d0d10"><path d="M0 8 L22 6 L30 0 L32 6 L44 7 L32 10 L30 16 L22 10 L0 9Z"/></g>' +
+    '<g transform="translate(200 120)" fill="none" stroke="#fff" stroke-width="2" opacity=".75"><circle r="20"/><path d="M0 -30 V-12 M0 12 V30 M-30 0 H-12 M12 0 H30"/></g></svg>';
   function addCss() { if (doc.getElementById('hs-mode-css')) return; var st = doc.createElement('style'); st.id = 'hs-mode-css'; st.textContent = css; (doc.head || doc.documentElement).appendChild(st); }
-  var TILES = { run: [ART_RUN, 'The highway, dense traffic, high speed. Close passes score, a crash loses it.', ['Close passes', 'Combo', 'Best of the day']], free: [ART_FREE, 'Desert, city, mountains and planes at your own pace. No score on screen.', ['Explore', 'Dunes', 'Planes']], race: [ART_RACE, 'Sprints on the highway or across the dunes, against friends or your own best.', ['Rolling start', 'Live gap', 'Ghost of your best']], battle: [ART_BATTLE, 'The war zone.', []] };
+  var TILES = { run: [ART_RUN, 'The highway, dense traffic, high speed. Close passes score, a crash loses it.', ['Close passes', 'Combo', 'Best of the day']], free: [ART_FREE, 'Desert, city, mountains and planes at your own pace. No score on screen.', ['Explore', 'Dunes', 'Planes']], race: [ART_RACE, 'Sprints on the highway or across the dunes, against friends or your own best.', ['Rolling start', 'Live gap', 'Ghost of your best']], battle: [ART_BATTLE, 'The war zone: zombies, raider convoys, jets with missiles, guns on your car, a squad and loot.', ['Weapons', 'Squad', 'Salvage']] };
   var ui = null, foc = 0, openNow = false, onPick = null, padPrev = [], padT = 0, raf = 0;
   function build() {
     if (ui) return ui;
@@ -11082,8 +11093,18 @@ window.__hsCombat = false;
       if (!isDrive) garage();
     } catch (e) {}
   }
-  /* the shelf: only read when the switch above is true */
-  if (W.__hsCombat) fetch('war_mods.txt').then(function (r) { return r.text(); }).then(function (t) { t.split('/*@@war-mod@@').slice(1).forEach(function (x) { var i = x.indexOf('*/'), where = x.slice(0, i).trim().split(' ')[0]; if (where === 'garage' && isDrive || where === 'drive' && !isDrive) return; var sc = doc.createElement('script'); sc.textContent = x.slice(i + 2); (doc.body || doc.documentElement).appendChild(sc); }); }).catch(function (e) { console.warn('war', e); });
+  /* Battle's code comes in once, the first time it is needed */
+  var warSt = 0;
+  function say(t) { try { W.__driveAddon.say(t); } catch (e) {} }
+  function loadWar() {
+    if (warSt || !W.__hsCombat) return; warSt = 1; if (isDrive) say('Loading Battle');
+    fetch('war_mods.txt').then(function (r) { if (!r.ok) throw new Error('war_mods ' + r.status); return r.text(); }).then(function (t) {
+      t.split('/*@@war-mod@@').slice(1).forEach(function (x) { var i = x.indexOf('*/'), where = x.slice(0, i).trim().split(' ')[0]; if (where === 'garage' && isDrive || where === 'drive' && !isDrive) return; var sc = doc.createElement('script'); sc.textContent = x.slice(i + 2); (doc.body || doc.documentElement).appendChild(sc); });
+      warSt = 2; if (isDrive) hookWar(); else emit();
+    }).catch(function (e) { warSt = 0; console.warn('war', e); if (isDrive) { say('Battle could not load. Check the connection and pick it again'); if (mode === 'battle') set('free'); } });
+  }
+  W.__hsMode.war = function () { return warSt; };
+  if (mode === 'battle') { if (isDrive) loadWar(); else if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', loadWar); else loadWar(); }
   if (doc.body) start(); else doc.addEventListener('DOMContentLoaded', start);
 })();
 
@@ -16546,7 +16567,7 @@ function buildItems(){
   ['map','night','sound','clean','photo'].forEach(function(id){var src=BUILT.car.filter(function(x){return x.id===id;})[0];if(src){var o={};for(var k in src)o[k]=src[k];o.tab='pview';o.ctx='plane';BUILT.plane.push(o);}});
   /* ---------------- combat (any context, only while the war module exists) */
   ['car','foot','plane'].forEach(function(c){
-    B(c,{id:'war',tab:'combat',icon:'war',label:'Game mode',avail:function(){var w=war();return !!(w&&w.setOn);},value:function(){return warOn()?'Battle':'Free roam';},short:function(){return warOn()?'Battle':'Free';},active:warOn,apply:function(){var w=war();w.setOn(!warOn());},hint:'Free roam: no enemies. Battle: the war zone'});
+    B(c,{id:'war',tab:'combat',icon:'war',label:'Battle',avail:function(){return !!(W.__hsCombat&&W.__hsMode);},value:function(){return warOn()?'On':W.__hsMode.get()==='battle'?'Loading':'Off';},short:function(){return warOn()?'On':'Off';},active:warOn,apply:function(){W.__hsMode.set(W.__hsMode.get()==='battle'?'free':'battle');},hint:'The war zone: weapons, zombies, raiders and jets'});
     B(c,{id:'weapon',tab:'combat',icon:'weapon',label:'Weapon',avail:function(){return warOn()&&wlist().length>0;},value:function(){var L=wlist();return L.length?nm(L[wcur()],wcur()):'None';},
       slider:{choice:function(){return wlist().map(nm);},get:wcur,set:function(i){var w=war(),L=wlist(),x=L[i];try{w.weapons.select(x&&x.id!==undefined?x.id:i);}catch(e){w.weapons.select(i);}}},
       apply:function(){var L=wlist();if(L.length){var i=(wcur()+1)%L.length,x=L[i],w=war();try{w.weapons.select(x&&x.id!==undefined?x.id:i);}catch(e){w.weapons.select(i);}}}});
@@ -26299,9 +26320,10 @@ function stepJob(tEnd){var jb=job,ci=Math.floor(jb.x/CS),cj=Math.floor(jb.z/CS),
   if(jb.k===undefined)jb.k=0;                                /* hand over: a few buffers per frame */
   for(var u=0;jb.k<KIND.length*2+1&&u<4;jb.k++){var L=jb.k===KIND.length*2?{m:shade,a:shA,n:shN}:KIND[jb.k>>1].L[jb.k&1];if(!L||(L.n===0&&L.m.count===0))continue;u++;var im=L.m.instanceMatrix;im.array.set(L.n*16<im.array.length?L.a.subarray(0,L.n*16):L.a);if(im.clearUpdateRanges){im.clearUpdateRanges();im.addUpdateRange(0,Math.max(16,L.n*16));}im.needsUpdate=true;L.m.count=L.n;}
   if(jb.k>=KIND.length*2+1){job=null;STAT.refills=(STAT.refills||0)+1;}}
-var farI=0,vT=0,warT=0,wv=new T3.V3();
+var farI=0,vT=0,warT=0,warS=0,wv=new T3.V3();
 API.step=function(dt){UT.value=(UT.value+dt)%3600;var cam=d.camera,t=performance.now(),c;if(!cam)return;
-  if(!W.__war||!W.__war.world){warT+=dt;if(warT<6)return;}       /* wait for the war sites, so nothing grows on them */
+  if(!warS&&W.__war&&W.__war.world){warS=1;if(CELLS.size){CELLS.clear();farI=0;qx=1e9;lx=1e9;stX=1e9;dirty=true;}}   /* Battle came in later: grow again around its sites */
+  if(!warS&&!(W.__hsMode&&W.__hsMode.war&&!W.__hsMode.war())){warT+=dt;if(warT<6)return;}       /* wait for the war sites, so nothing grows on them */
   var car=d.car&&d.car.body&&d.car.body.position,px=cam.position.x,pz=cam.position.z;vT-=dt;
   if(vT<=0){vT=.5;for(var i=0;i<OAS.length;i++){var o=OAS[i],dd=Math.hypot(o.x-px,o.z-pz);o.my.visible=dd<(touch?600:1100);o.wm.visible=dd<(touch?700:1300);}}
   plan(px,pz);var tE=t+BUD;
@@ -31681,6 +31703,13 @@ return async function(W, H, pose, prog, o){
    date   as shown; leave '' when it is not known
    shots  [file, caption] pairs: real captures only, served next to the page (log_*.webp, made in work/log/out) */
 var LOG = [
+  {v: '4.8', date: '28 Dec 2026', title: 'Battle is back', items: [
+    'Battle is a game mode again, next to Traffic Run, Free drive and Race. The game still opens in Traffic Run',
+    'Guns on your car, zombies, raider and Legion convoys, fighter jets, a squad of up to three, salvage and the two battle events',
+    'Weapons are back in the garage shop while Battle is your mode',
+    'Battle only loads when you pick it, so the other modes run as light as before',
+    'War sites keep clear of the motorway'
+  ], shots: ['log_48_battle.webp']},
   {v: '4.7', date: '28 Dec 2026', title: 'Lens and feel', items: [
     'Lens flare when you face the sun. On computers also sun rays, film grain and a little colour fringing at the corners',
     'A hard crash freezes for a split second, so you feel the hit. Single player only',
@@ -32104,7 +32133,7 @@ function moveCar(x, z, h){ var b = bike(); if(b){ W.__bikes.place(x, z, h, 0); r
 function canStart(){ if(has('fly')){ A.say('Land and get into a car first'); return false; } if(has('onfoot')){ A.say('Get into a car first'); return false; } return true; }
 function start(a, tele){
   if(!a || !canStart()) return false;
-  if(a.battle){ var w0 = W.__war; if(!w0 || !w0.ready || !w0.squad || !w0.squad.spawnConvoy || !w0.zombies){ A.say('Battle is still loading, try again in a moment'); return false; }
+  if(a.battle){ var w0 = W.__war; if(!w0 || !w0.ready || !w0.squad || !w0.squad.spawnConvoy || !w0.zombies){ if(W.__hsMode && W.__hsMode.get() !== 'battle') W.__hsMode.set('battle'); A.say('Battle is loading, start the event again in a moment'); return false; }
     if(!w0.on()){ if(tele !== 'battle'){ A.say('This event needs Battle. Switch the game mode first'); return false; } if(W.__hsMode) W.__hsMode.set('battle'); else w0.setOn(true); }
     if(w0.squad.remote && !w0.squad.host){ A.say('Online, only the host can start battle events'); return false; } }
   if(R) clean(); clearClaim();
@@ -32486,7 +32515,7 @@ function warmUp(){ warm--; var v = warm > 0; G1.visible = G2.visible = ghostO.vi
 setCrumbs(null);
 A.on('frame', function(dt){ var t0 = PF.on ? performance.now() : 0; if(warm > 0) warmUp(); frame(dt); if(PF.on) PF.frame.push(performance.now() - t0); });
 function frame(dt){ dt = Math.min(dt || 0, .2); for(var i = 0; i < JOBS.length; i++){ var j = JOBS[i]; if(j.e > 15) continue; try{ j.f(dt); }catch(e){ j.e++; report(j.n, e); } } }
-if(W.__war && W.__war.onToggle) W.__war.onToggle(function(on){ ringsDirty = true; if(!on && R && R.a.battle) stop('Event stopped: Battle is off'); });
+var warWas = false; setInterval(function(){ var on = !!war(); if(on === warWas) return; warWas = on; ringsDirty = true; if(!on && R && R.a.battle) stop('Event stopped: Battle is off'); }, 500);
 /* build once the terrain is settled; again if the wilds module turns up later or changes its places */
 (function first(n){ var w = W.__wilds; if(w && !w.ok && n < 20) return setTimeout(function(){ first(n + 1); }, 500); build(); })(0);
 var wT = 0; job('wilds', function(dt){ wT -= dt; if(wT > 0) return; wT = 2; if(built && !building && !R && wsig() !== WSIG) build(); });
@@ -33728,7 +33757,7 @@ function moveOver(){ if(!TR || !TR.hitRemote || !ME.on) return; var L = TR.near(
 function beams(){ var on = now() < FL.until; if(on === FL.on) return; FL.on = on; if(on){ FL.L = []; A.carGroup.traverse(function(o){ if(o.isSpotLight && o.position.z > 0) FL.L.push([o, o.intensity]); }); FL.L.forEach(function(e){ e[0].intensity = Math.max(e[1]*2.2, 3200); }); } else if(FL.L) FL.L.forEach(function(e){ e[0].intensity = e[1]; }); }
 function horn(){ try { if(W.__net && W.__net.horn) W.__net.horn(); } catch(e){} try { if(TR && TR.horn) TR.horn(d.car.body.position.x, d.car.body.position.z, d.car.heading()); } catch(e){} }
 X.flash = flash;
-W.addEventListener('keydown', function(e){ if(e.repeat || e.metaKey || e.ctrlKey || e.altKey || W.__phModal || !driving() || /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || has('sx-map') || has('ph-open') || has('hs-mode-open')) return;
+W.addEventListener('keydown', function(e){ if(e.repeat || e.metaKey || e.ctrlKey || e.altKey || W.__phModal || !driving() || /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || has('sx-map') || has('ph-open') || has('hs-mode-open') || mode() === 'battle') return;
   if(e.code === 'KeyZ') flash(); else if(e.code === 'KeyV') card._k === 'menu' ? hideCard() : menu(); else if(e.code === 'Escape' && card._k){ hideCard(); e.stopPropagation(); } }, true);
 var padP = false; function pad(){ var L = navigator.getGamepads ? navigator.getGamepads() : [], g = null, i; for(i = 0; i < L.length; i++) if(L[i] && L[i].connected){ g = L[i]; break; } if(!g) return; var v = !!(g.buttons[11] && g.buttons[11].pressed); if(v && !padP && driving()) flash(); padP = v; }
 
@@ -33884,7 +33913,7 @@ function autoStart(){ if(began) return; var m = mode(); if(m !== 'run' && m !== 
 if(W.__hsMode) W.__hsMode.on(function(m){ began = true; if(m === 'run') goRun(); else if(m === 'race'){ if(goRun()) menu(); } else { stopRace(); S.bank('mode'); hideCard(); } });
 (function ui(n){ var JM = W.__jkMenu, Q = W.__quick; if(!JM || !JM.sections || !Q || !Q.register || !Q.ready){ if(n < 60) setTimeout(function(){ ui(n + 1); }, 1000); return; }
   try { var pane = JM.sections.drive.pane, gh = mk('div', 'gh', 'Traffic Run and races'), g = mk('div', 'g'), dn = ['light', 'normal', 'heavy'], di = clamp(+(lsGet('jk-rr-dens') || 1), 0, 2); function b(t, h, f){ var e = mk('button', 'btn', t); e.type = 'button'; e._gmKeep = true; e.setAttribute('data-hint', h); e.addEventListener('click', function(){ f(e); }); g.appendChild(e); return e; }
-    b('Game mode', 'Traffic Run, Free drive or Race', function(){ JM.close(); W.__hsMode.open(); }); b('To the highway', 'Back on the road at a rolling 100 km/h', function(){ JM.close(); goRun(); }); b('Race', 'Sprints against friends or your own best (V)', function(){ JM.close(); menu(); });
+    b('Game mode', 'Traffic Run, Free drive, Race or Battle', function(){ JM.close(); W.__hsMode.open(); }); b('To the highway', 'Back on the road at a rolling 100 km/h', function(){ JM.close(); goRun(); }); b('Race', 'Sprints against friends or your own best (V)', function(){ JM.close(); menu(); });
     var db = b('Traffic: ' + dn[di], 'How many cars are on the road. Online everyone sees the same, so this only counts when you are alone', function(e){ di = (di + 1) % 3; lsSet('jk-rr-dens', String(di)); e.textContent = 'Traffic: ' + dn[di]; dens = -1; }); X.dens = db;
     pane.insertBefore(g, pane.firstChild); pane.insertBefore(gh, g); } catch(e){ rep('menu', e); }
   function ic(p){ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' + p + '</svg>'; }
@@ -34007,6 +34036,9 @@ W.__console={on:function(){return on;}};
     + 'body:has(#wz-intro.on) #gm-hint,body:has(#wz-intro.on) #hint{opacity:0!important;pointer-events:none!important}'
     + '#gm-hint{transition:opacity .5s ease}'
     + 'body.qw-open #wz-intro{display:none!important}'
+    + 'body.war:not(.touch):not(.fly) #wz-wp{right:calc(var(--gr,12px) + 4px)!important;bottom:calc(var(--gr,12px) + 226px)!important}'   /* above the dial, not on it */
+    + '@media (orientation:landscape) and (max-height:560px){body.war.touch #ol-hud{right:calc(var(--gr,12px) + 230px)!important}'
+    + 'body.war.touch.fly #wz-pw{right:calc(var(--gr,12px) + 250px)!important;top:calc(var(--gt,10px) + 0px)!important}body.war.touch.fly #qw-btn{top:auto!important;right:calc(var(--gr,12px) + 168px)!important;bottom:calc(var(--gr,12px) + 18px)!important}body.war.touch.fly #ol-hud{display:none!important}}'
     + 'body.war.touch #hint{display:none!important}';   /* phones, war on: the control hint crossed the health bar; the Quick start card covers it */
   var st = document.createElement('style'); st.id = 'hs-layout'; st.textContent = css; document.head.appendChild(st);
 }catch(e){} })();
