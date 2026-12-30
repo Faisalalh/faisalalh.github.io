@@ -7395,12 +7395,12 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     if (p.swap === 'v8') L.revSafe = 450;
     return L;
   }
-  function defaults() { var z = []; for (var i = 0; i < NB; i++) z.push(0); return { fuel: 0, timing: 0, boost: 0, cam: 0, rev: 0, thr: 50, launch: 0, iat: 100, fuelT: z.slice(), timT: z.slice(), boostT: z.slice(), adv: 0 }; }
+  function defaults() { var z = []; for (var i = 0; i < NB; i++) z.push(0); return { fuel: 0, timing: 0, boost: 0, cam: 0, rev: 0, thr: 50, launch: 0, iat: 100, fuelT: z.slice(), timT: z.slice(), boostT: z.slice(), adv: 0, raw: 0 }; }
   function num(v, a, b, d) { v = +v; return isFinite(v) ? clamp(v, a, b) : d; }
   function clean(ecu) {
     var d = defaults(), o = {}; ecu = ecu || {};
     o.fuel = num(ecu.fuel, -15, 15, 0); o.timing = num(ecu.timing, -8, 10, 0); o.boost = num(ecu.boost, -0.6, 1.2, 0); o.cam = num(ecu.cam, -12, 12, 0);
-    o.rev = num(ecu.rev, -800, 1200, 0); o.thr = num(ecu.thr, 0, 100, 50); o.launch = num(ecu.launch, 0, 6000, 0); o.iat = num(ecu.iat, 0, 100, 100); o.adv = ecu.adv ? 1 : 0;
+    o.rev = num(ecu.rev, -800, 1200, 0); o.thr = num(ecu.thr, 0, 100, 50); o.launch = num(ecu.launch, 0, 6000, 0); o.iat = num(ecu.iat, 0, 100, 100); o.adv = ecu.adv ? 1 : 0; o.raw = ecu.raw ? 1 : 0;   /* raw: engine protection off (the All-out auto tune) */
     ['fuelT', 'timT', 'boostT'].forEach(function (k) { var a = ecu[k], lim = k === 'fuelT' ? 15 : k === 'timT' ? 8 : 0.8; o[k] = d[k].map(function (z, i) { return a && a.length === NB ? num(a[i], -lim, lim, 0) : 0; }); });
     return o;
   }
@@ -7431,14 +7431,14 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       turbo: L.turbo, smoke: 0, warn: {}, ecu: E };
     var lam0f = function (x) { return (e.afr[0] + (e.afr[1] - e.afr[0]) * sm(0.2, 0.85, x)) / 14.7; };
     var lp = L.turbo ? 0.85 : 0.87, iat0 = AMB + 6, DS = e.afr[0] > 15;
-    var tune = neutral(E) ? null : E;
+    var tune = neutral(E) ? null : E, raw = !!E.raw;
     function state(rpm) {
       var x = rpm / red0, T0 = torqueAt(tc, Math.min(rpm, red0));
       var lam0 = lam0f(x), t0 = e.t0 + (e.t1 - e.t0) * sm(0.1, 0.9, x), mbt = t0 + e.mbt, b0 = 0, b = 0, iat = iat0, iatRef = iat0, air = 1;
       if (L.turbo) {
         var spool = sm(0.12, 0.38, x), fall = 1 - 0.12 * sm(0.75, 1.05, x);
         var bF = (e.b0 || 0.9) + L.bAdd; b0 = bF * spool * fall;
-        var bCap = (e.bMax || bF + 0.4) + L.bMaxAdd;
+        var bCap = ((e.bMax || bF + 0.4) + L.bMaxAdd) * (raw ? 1.15 : 1);   /* raw: wastegate held shut past the turbo's safe limit */
         var bmax = bCap * (0.35 + 0.65 * spool) * (1 - 0.06 * sm(0.85, 1.1, x));
         var bt = b0 + (tune ? (tune.boost + (tune.adv ? tableAt(tune.boostT, x) : 0)) * spool : 0);
         b = clamp(Math.min(bt, Math.max(bmax, b0)), 0, 3);
@@ -7464,12 +7464,12 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       tCmd -= (tune ? tune.iat / 100 : 1) * 0.09 * Math.max(0, iat - iatRef);
       var kl = t0 + e.km - (L.turbo ? 2.3 * Math.max(0, b - b0) : 0) - 0.09 * Math.max(0, iat - iatRef) + clamp(16 * (lamRef - lam), -6, 1.8) - (x < 0.35 ? 0.5 * (0.35 - x) / 0.35 : 0);
       var knock = 0, tEff = tCmd;
-      if (tCmd > kl) { knock = tCmd - kl; tEff = kl - 1 - 0.6 * knock; }
+      if (tCmd > kl) { knock = tCmd - kl; tEff = raw ? tCmd : kl - 1 - 0.6 * knock; }   /* raw: nobody pulls the timing back */
       var egt = 760 + 1400 * (lam - 0.78) + 12 * (mbt - tEff) + 60 * x + (L.turbo ? 40 * b : 0), egtRef = 760 + 1400 * (lamRef - 0.78) + 12 * (mbt - t0) + 60 * x + (L.turbo ? 40 * b0 : 0);
       if (DS) { egt = 620 + 900 * (1.3 - lam) + 12 * (mbt - tEff) + 60 * x + 40 * b; egtRef = 620 + 900 * (1.3 - lamRef) + 12 * (mbt - t0) + 60 * x + 40 * b0; }   /* diesel: more fuel is more heat */
-      var lim = Math.max(DS ? 860 : L.turbo ? 980 : 950, egtRef + 60), cut = egt > lim ? clamp(1 - (egt - lim) / 600, 0.85, 1) : 1;
-      var m = air * (DS ? dslEff(lam) / dslEff(lamRef) : lamEff(lam, lp) / lamEff(lamRef, lp)) * spkEff(tEff, mbt) / spkEff(t0, mbt) * cut;
-      return { x: x, T0: T0, m: m, lam: lam, lamCmd: lamCmd, b: b, tEff: tEff, tCmd: tCmd, knock: knock, iat: iat, egt: egt, duty: duty, cut: cut, kl: kl };
+      var lim = Math.max(DS ? 860 : L.turbo ? 980 : 950, egtRef + 60), cut = egt > lim && !raw ? clamp(1 - (egt - lim) / 600, 0.85, 1) : 1;
+      var m = air * (DS ? dslEff(lam) / dslEff(lamRef) : lamEff(lam, lp) / lamEff(lamRef, lp)) * spkEff(tEff, mbt) / spkEff(t0, mbt) * cut * (raw && !L.turbo ? 1.04 : 1);   /* raw, no turbo: the factory torque limits and reserve are gone too */
+      return { x: x, T0: T0, m: m, lam: lam, lamCmd: lamCmd, b: b, tEff: tEff, tCmd: tCmd, knock: knock, iat: iat, egt: egt, duty: duty, cut: cut, kl: kl, over: egt > lim };
     }
     var peak = { kw: 0, hp: 0, rpm: 0, nm: 0, nmRpm: 0 }, w = out.warn, topF = torqueAt(tc, red0), i, dsl = e.afr[0] > 15; out.diesel = dsl;
     for (i = 0; i < N; i++) {
@@ -7490,7 +7490,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       if (afr < 10.9) out.smoke = Math.max(out.smoke, clamp((10.9 - afr) / 1.5, 0, 1));
       if (s.duty >= 0.999 && !w.dutyFrom) w.dutyFrom = rpm;
       if (s.iat > (w.iat || 0)) { w.iat = s.iat; w.iatRpm = rpm; }
-      if (s.cut < 0.999) { if (!w.egtFrom) w.egtFrom = rpm; w.egt = Math.max(w.egt || 0, s.egt); }
+      if (s.cut < 0.999 || s.over) { if (!w.egtFrom) w.egtFrom = rpm; w.egt = Math.max(w.egt || 0, s.egt); }
       if (hiLoad) w.margin = Math.min(w.margin === undefined ? 99 : w.margin, s.kl - s.tCmd);
     }
     peak.hp = Math.round(peak.kw * 1.341); peak.kw = Math.round(peak.kw); peak.nm = Math.round(peak.nm);
@@ -7522,9 +7522,11 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     var out = [], w = res.warn, E = clean(ecu), L = res.limits;
     function add(lvl, text, hp) { out.push({ lvl: lvl, text: text, hp: hp || 0 }); }
     var base = model(id, P0, E, parts, { n: 36 });
+    if (E.raw) add('bad', 'Engine protection is off (All-out tune): the ECU no longer pulls timing on knock or cuts power when the exhaust overheats' + (L.turbo ? ', and the turbo runs past its limit' : ', and the factory torque limits are gone') + '. Held flat out it will damage the engine. Safe map, or Auto tune in another mode, turns the protection back on.');
     if (w.knock) {
       var dk = Math.ceil(w.knock + 1), hk = gain(id, P0, parts, E, function (q) { q.timing -= dk; }, base);
-      add(w.knock > 3 ? 'bad' : 'warn', 'Knock detected from ' + fmtR(w.knockFrom) + ' rpm: the ECU pulled ' + (w.knock + 1).toFixed(1) + '\u00b0 of timing' + (w.knock > 3 ? '. Heavy knock is an engine damage risk.' : '.') +
+      if (E.raw) add('bad', 'Knock from ' + fmtR(w.knockFrom) + ' rpm, ' + w.knock.toFixed(1) + '\u00b0 past the limit, and nothing is pulling the timing back. This is what breaks pistons.');
+      else add(w.knock > 3 ? 'bad' : 'warn', 'Knock detected from ' + fmtR(w.knockFrom) + ' rpm: the ECU pulled ' + (w.knock + 1).toFixed(1) + '\u00b0 of timing' + (w.knock > 3 ? '. Heavy knock is an engine damage risk.' : '.') +
         ' Take ' + dk + '\u00b0 out' + (L.turbo ? ', lower the boost' : '') + ' or add a little fuel' + (hk > 0 ? ' (about +' + hk + ' hp: the ECU stops pulling timing)' : '') + '.', hk);
     }
     if (w.leanAfr && res.diesel) add('info', 'Less fuel than the factory gives it: AFR ' + (w.leanShow || w.leanAfr).toFixed(1) + ' at ' + fmtR(w.leanRpm) + ' rpm. A lean diesel is safe and runs cool, it only makes less power. Add fuel to get it back.');
@@ -7568,7 +7570,17 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     return { dur: dur, at: function (tt) { if (tt <= 0) return 0; if (tt >= dur) return n - 1; var a = 0, b = n - 1; while (b - a > 1) { var m = (a + b) >> 1; if (t[m] <= tt) a = m; else b = m; } return a + (tt - t[a]) / ((t[b] - t[a]) || 1); } };
   }
 
-  root.__ECU = { v: 1, ENG: ENG, NB: NB, AMB: AMB, defaults: defaults, clean: clean, neutral: neutral, model: model, apply: apply, tips: tips, pull: pull, limits: limits, torqueAt: torqueAt };
+  /* how hard a map is on the engine when it is held flat out, 0 (inside every limit) .. 1 (it will not last). Used in the game by
+     mods/08_ecu_drive.js and shown by the dyno. */
+  function risk(res) {
+    if (!res || !res.warn) return 0; var w = res.warn, L = res.limits || {}, r = 0;
+    if (w.knock) r += 0.35 + Math.min(0.65, w.knock / 4); else if (w.margin !== undefined && w.margin < 0.8) r += (0.8 - Math.max(0, w.margin)) / 0.8 * 0.3;
+    if (w.leanAfr && !res.diesel) r += 0.3; if (w.egtFrom) r += 0.3; if (w.dutyFrom) r += 0.2; if (w.float) r += 0.4;
+    if (L.turbo && res.bMax && res.peakBoost > res.bMax + 0.02) r += 0.35;
+    if (res.ecu && res.ecu.raw) r = Math.max(r, 0.8);
+    return clamp(r, 0, 1);
+  }
+  root.__ECU = { v: 1, risk: risk, ENG: ENG, NB: NB, AMB: AMB, defaults: defaults, clean: clean, neutral: neutral, model: model, apply: apply, tips: tips, pull: pull, limits: limits, torqueAt: torqueAt };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.__ECU;
 })(typeof window !== 'undefined' ? window : global);
 
@@ -9765,6 +9777,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
 '#dc .tn{align-self:end;justify-self:start;max-width:min(560px,100%);margin:0 8px 8px;display:flex;gap:8px;align-items:flex-start;padding:7px 11px 8px;border-radius:12px 12px 12px 3px;background:rgba(9,11,14,.9);border:1px solid rgba(255,180,0,.35);opacity:0;transform:translateY(6px);transition:opacity .25s,transform .25s;z-index:2}',
 '#dc .tn.on{opacity:1;transform:none}#dc .tn b{flex:0 0 auto;font:800 9.5px/1.5 var(--font-b,system-ui);letter-spacing:.14em;text-transform:uppercase;color:#ffb400;white-space:nowrap}#dc .tn span{font:500 13px/1.35 var(--font-b,system-ui);color:#eef1f4}',
 '#dc .tn.bad{border-color:rgba(255,59,31,.7)}#dc .tn.good{border-color:rgba(61,220,132,.6)}',
+'#dc .am{margin:0 8px 4px}#dc .am button{flex:1;min-height:34px;padding:0 2px;font-size:12px;letter-spacing:.04em}#dc .am button:disabled{opacity:.45}#dc .am button[data-m="3"]{color:#ffb4a6}#dc .am button[data-m="3"][aria-pressed="true"]{background:rgba(255,59,31,.26);color:#fff}#dc .amd{margin:0 10px 6px;font-size:11.5px;line-height:1.35;color:rgba(255,255,255,.62)}#dc .amd.bad{color:#ffb4a6}@media (orientation:landscape) and (max-height:560px){#dc .amd{display:none}#dc .am{margin:0 6px 3px}#dc .am button{min-height:30px}}',
 '#dc .auto{border-color:rgba(61,220,132,.55)!important;color:#aef5cc!important;background:rgba(61,220,132,.1)!important;white-space:nowrap}#dc .auto.go{background:rgba(255,59,31,.16)!important;border-color:rgba(255,59,31,.6)!important;color:#ffc0b4!important}',
 '#dc .at{padding:6px 2px}#dc .at .stp{display:grid;grid-template-columns:22px 1fr auto;gap:2px 8px;padding:8px 2px;border-bottom:1px solid rgba(255,255,255,.06);font-size:13px;line-height:1.3;opacity:.45}#dc .at .stp.now{opacity:1}#dc .at .stp.done{opacity:.9}',
 '#dc .at .stp i{font-style:normal;width:20px;height:20px;border-radius:10px;border:2px solid rgba(255,255,255,.3);display:grid;place-items:center;font:700 10px/1 var(--font-b,system-ui)}#dc .at .stp.now i{border-color:#ffb400;color:#ffb400}#dc .at .stp.done i{border-color:#3ddc84;background:#3ddc84;color:#04140a}',
@@ -9790,6 +9803,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     root.innerHTML = '<div class="hd"><h2>Dyno \u00b7 <span class="cn"></span></h2><div class="seg lv"><button type="button" data-lv="0">Beginner</button><button type="button" data-lv="1">Advanced</button></div><button type="button" class="x">Close</button></div>' +
       '<div class="stage"><canvas class="sc"></canvas><div class="tn" role="status" aria-live="polite"><b>The Tuner</b><span></span></div><div class="rd"></div><canvas class="ch"></canvas><canvas class="sb"></canvas></div>' +
       '<div class="side"><div class="act"><button type="button" class="run">Run</button><button type="button" class="auto">Auto tune</button><button type="button" class="safe">Safe map</button></div>' +
+      '<div class="seg am" role="group" aria-label="Auto tune mode"><button type="button" data-m="0">Safe</button><button type="button" data-m="1">Street</button><button type="button" data-m="2">Race</button><button type="button" data-m="3">All-out</button></div><p class="amd"></p>' +
       '<div class="tabs"><button type="button" data-t="tune">Tune</button><button type="button" data-t="cmp">Compare</button><button type="button" data-t="tips">Tips</button></div><div class="pane"></div>' +
       '<div class="padh"><span><b>A</b> Select</span><span><b>X</b> Run</span><span><b>LB RB</b> Tabs</span><span><b>B</b> Close</span></div></div>';
     doc.body.appendChild(root);
@@ -9833,6 +9847,10 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       autoRev: ['Rev limit. Only as far as it still makes power safely.'],
       autoEnd: ['Finished. {d} hp over where we started, and it is safe.', 'That is the map. Plus {d} hp, no knock.'],
       autoNone: ['It was already close. I left it safe.'],
+      autoEndSafe: ['Finished. {d} hp more, with room to spare. It will run like this all day.'],
+      autoEndRace: ['Finished. {d} hp over where we started. There is no margin left: good fuel only.'],
+      autoEndMax: ['That is everything it has: plus {d} hp. It will not live long held flat out.', 'Plus {d} hp, protection off. Lift when you hear it knock.'],
+      autoMax: ['Protection off. Now we find out what it can really do.'],
       autoStop: ['Stopped. I kept the best safe map so far.']
     };
     function tsay(text, mood, hold) {
@@ -9977,13 +9995,27 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     /* ================================================================ auto tune */
     var atDone = null, atShow = false;
     function hotLimit(d) { try { var st0 = modelOf(d, {}), m = 0; for (var i = 0; i < st0.iat.length; i++) m = Math.max(m, st0.iat[i]); return Math.max(66, m + 8); } catch (e) { return 999; } }
-    function safeOf(res, hot) {
-      var w = res.warn || {}, L = res.limits || {};
+    /* how far Auto tune goes. margin: degrees it keeps from knock; hot: intake air allowed over the usual limit (deg C);
+       bAdd: most boost over the factory map (bar); raw: engine protection off, anything that makes power is allowed. */
+    var MODES = [
+      { k: 'safe', n: 'Safe', d: 'Wide margins everywhere. A modest gain that it can hold all day.', margin: 2.2, hot: -5, bAdd: 0.15, noRev: true, end: 'autoEndSafe' },
+      { k: 'street', n: 'Street', d: 'The strongest map that stays inside every safe limit.', margin: 0.8, hot: 0, end: 'autoEnd' },
+      { k: 'race', n: 'Race', d: 'Right at the knock limit, hot intake air allowed. More power, no margin: hard on the engine if you stay flat out.', margin: 0.1, hot: 14, short: true, end: 'autoEndRace' },
+      { k: 'max', n: 'All-out', d: 'Engine protection off: no knock control, no heat cut' + ', turbo past its limit. The most power it can make. Held flat out it WILL damage the engine.', margin: -99, hot: 999, raw: true, end: 'autoEndMax' }
+    ];
+    var atMode = 1; try { var am0 = parseInt(ls('jk-dyno-atmode'), 10); if (am0 >= 0 && am0 < MODES.length) atMode = am0; } catch (e) {}
+    var amBtns = root.querySelectorAll('.am button'), amD = Q('.amd');
+    function paintMode() { for (var i = 0; i < amBtns.length; i++) { amBtns[i].setAttribute('aria-pressed', i === atMode ? 'true' : 'false'); amBtns[i].disabled = !!AT; } if (amD) { var amT = MODES[atMode].d; if (MODES[atMode].raw) { var amTb = false; try { amTb = !!(cur && turbo()); } catch (e) {} if (!amTb) amT = amT.replace(', turbo past its limit', ', torque limits gone'); } amD.textContent = amT; amD.className = 'amd' + (MODES[atMode].raw ? ' bad' : ''); } }
+    for (var ami = 0; ami < amBtns.length; ami++) (function (b) { b.addEventListener('click', function () { if (AT) return; atMode = +b.dataset.m || 0; ls('jk-dyno-atmode', String(atMode)); paintMode(); }); })(amBtns[ami]);
+    function safeOf(res, hot, md) {
+      var M = MODES[md === undefined ? (AT ? AT.mode : 1) : md], w = res.warn || {}, L = res.limits || {};
+      if (M.raw) return true;
       if (w.knock || w.leanAfr || w.dutyFrom || w.egtFrom || w.float) return false;
-      if (w.margin !== undefined && w.margin < 0.8) return false;
+      if (w.margin !== undefined && w.margin < M.margin) return false;
+      if (M.noRev && res.ecu && res.ecu.rev > 0) return false;
       if (w.richAfr && w.richAfr < 11.0) return false;
       if (res.diesel && w.richAfr) return false;   /* a diesel tune stops short of the smoke */
-      if (L.turbo) { if (w.iat > hot) return false; if (res.peakBoost + 0.03 < res.bTarget) return false; }
+      if (L.turbo) { if (w.iat > hot + M.hot) return false; if (!M.short && res.peakBoost + 0.03 < res.bTarget) return false; if (M.bAdd !== undefined && res.ecu && res.peakBoost > res.bTarget - res.ecu.boost + M.bAdd + 0.02) return false; }
       return true;
     }
     function scoreOf(res) { var s = 0, n = res.hp.length, i0 = Math.floor(n * (AT && AT.tab ? 0 : 0.35)), i; for (i = i0; i < n; i++) s += res.hp[i]; return res.peak.hp + 0.6 * s / (n - i0); }
@@ -9992,7 +10024,8 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       var d = derNow(), L = E.limits(cur, partsOnly().parts), hot = hotLimit(d);
       var steps = [{ k: 'base', t: 'Baseline pull', say: 'auto0' }, { k: 'fuel', t: 'Mixture', say: 'autoFuel' }, { k: 'tim', t: (E.ENG[cur] && E.ENG[cur].afr[0] > 15) ? 'Injection timing' : 'Ignition timing', say: 'autoTim' },
         L.turbo ? { k: 'boost', t: 'Boost, with fuel and timing to match', say: 'autoBoost' } : { k: 'cam', t: 'Cam timing', say: 'autoCam' }, { k: 'fine', t: 'Fine trim and rev limit', say: 'autoRev' }, { k: 'tab', t: 'Tables over the rev range', say: 'autoRev' }, { k: 'end', t: 'Check pull and save', say: '' }];
-      AT = { d: d, L: L, hot: hot, steps: steps, i: 0, log: [], base: null, next: null, e0: JSON.parse(JSON.stringify(ecu)) };
+      AT = { d: d, L: L, hot: hot, steps: steps, i: 0, log: [], base: null, next: null, e0: JSON.parse(JSON.stringify(ecu)), mode: atMode, M: MODES[atMode] };
+      paintMode();
       atDone = null; atShow = true; tab = 'tune'; paintTabs(); bAuto.textContent = 'Stop'; bAuto.classList.add('go'); bSafe.disabled = true;
       autoStep();
     }
@@ -10020,15 +10053,16 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     }
     function autoWork(k) {
       var before = JSON.stringify(ecu), i;
-      if (k === 'fuel') { makeSafe(); line('fuel', -12, 12, 0.5); }
-      else if (k === 'tim') { line('timing', -6, 8, 0.5); line('fuel', -12, 12, 0.5); }
-      else if (k === 'cam') { line('cam', -10, 10, 0.5); line('timing', -6, 8, 0.5); }
+      var RAW = !!AT.M.raw, TH = RAW ? 10 : 8;
+      if (k === 'fuel') { ecu.raw = RAW ? 1 : 0; if (RAW && !AT.dry) tline('autoMax', null, 'bad', 7000); makeSafe(); line('fuel', -12, 12, 0.5); }
+      else if (k === 'tim') { line('timing', -6, TH, 0.5); line('fuel', -12, 12, 0.5); }
+      else if (k === 'cam') { line('cam', -10, 10, 0.5); line('timing', -6, TH, 0.5); }
       else if (k === 'boost') {
-        for (i = 0; i < 24; i++) { var keep = JSON.stringify(ecu), a = ev(ecu); ecu.boost = Math.round((ecu.boost + 0.05) * 100) / 100; if (ecu.boost > 1.0) { ecu = JSON.parse(keep); break; }
-          line('fuel', -12, 12, 0.5); line('timing', -6, 8, 0.5); var b2 = ev(ecu); if (!b2 || !b2.safe || b2.sc < a.sc + 0.3) { ecu = JSON.parse(keep); break; } }
+        for (i = 0; i < 24; i++) { var keep = JSON.stringify(ecu), a = ev(ecu); ecu.boost = Math.round((ecu.boost + 0.05) * 100) / 100; if (ecu.boost > (RAW ? 1.2 : 1.0)) { ecu = JSON.parse(keep); break; }
+          line('fuel', -12, 12, 0.5); line('timing', -6, TH, 0.5); var b2 = ev(ecu); if (!b2 || !b2.safe || b2.sc < a.sc + 0.3) { ecu = JSON.parse(keep); break; } }
       } else if (k === 'fine') {
-        line('fuel', -12, 12, 0.5); line('timing', -6, 8, 0.5);
-        for (i = 0; i < 20; i++) { var kp = JSON.stringify(ecu), c0 = ev(ecu); if (!c0 || c0.res.peak.rpm < c0.res.red - 350) break; ecu.rev += 50; if (ecu.rev > 1000) { ecu = JSON.parse(kp); break; } var c1 = ev(ecu); if (!c1 || !c1.safe || c1.res.peak.hp < c0.res.peak.hp + 0.2) { ecu = JSON.parse(kp); break; } }
+        line('fuel', -12, 12, 0.5); line('timing', -6, TH, 0.5);
+        for (i = 0; i < 24; i++) { var kp = JSON.stringify(ecu), c0 = ev(ecu); if (!c0 || c0.res.peak.rpm < c0.res.red - 350) break; ecu.rev += 50; if (ecu.rev > (RAW ? 1200 : 1000)) { ecu = JSON.parse(kp); break; } var c1 = ev(ecu); if (!c1 || !c1.safe || c1.res.peak.hp < c0.res.peak.hp + 0.2) { ecu = JSON.parse(kp); break; } }
       } else if (k === 'tab') {
         /* the per-rpm tables, judged on the whole pull (low revs count too); kept only when they find power. They work in Advanced, so it switches there. */
         var kt = JSON.stringify(ecu), t0 = ev(ecu), was = adv; AT.tab = true; t0 = ev(ecu); ecu.adv = 1;
@@ -10042,7 +10076,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       if (!AT) return; var st = AT.steps[AT.i]; if (!st) return autoEnd();
       st.now = true; if (st.say) tline(st.say, null, '', 9000);
       var chg = true; try { if (st.k !== 'base' && st.k !== 'end') chg = autoWork(st.k); } catch (e) { warn('auto', e); chg = false; }
-      if (st.k !== 'base' && st.k !== 'end') { if (chg) { changed(); } st.note = chg ? describe(st.k) : 'No safe gain here: left as it was.'; }
+      if (st.k !== 'base' && st.k !== 'end') { if (chg) { changed(); } st.note = chg ? describe(st.k) : (AT.M.raw ? 'Nothing more here.' : 'No safe gain here: left as it was.'); }
       renderPane();
       var after = function () { if (!AT) return; var res = lastRes; st.now = false; st.done = true; st.hp = res.peak.hp; st.nm = res.peak.nm; if (st.k === 'base') { AT.base = res; st.note = safeOf(res, AT.hot) ? 'Safe starting point.' : 'Not safe as it is: I fix that first.'; }
         AT.i++; renderPane(); setTimeout(autoStep, 350); };
@@ -10059,24 +10093,24 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     }
     function autoEnd() {
       var a = AT; if (!a) return; var res = lastRes, gain = a.base && res ? res.peak.hp - a.base.peak.hp : 0, gnm = a.base && res ? res.peak.nm - a.base.peak.nm : 0;
-      var ok = res ? safeOf(res, a.hot) : false;
-      try { save(); var b = buildNow(); U.saveTune(cur, 'Auto tune', b.tune || {}, b.parts); } catch (e) { warn('auto save', e); }
-      atDone = { steps: a.steps, gain: gain, gnm: gnm, hp: res ? res.peak.hp : 0, nm: res ? res.peak.nm : 0, base: a.base ? a.base.peak.hp : 0, ok: ok };
+      var M = a.M, ok = res && !M.raw ? safeOf(res, a.hot, a.mode) : false, tn = a.mode === 1 ? 'Auto tune' : 'Auto tune \u00b7 ' + M.n, rk = 0; try { rk = res ? E.risk(res) : 0; } catch (e) {}
+      try { save(); var b = buildNow(); U.saveTune(cur, tn, b.tune || {}, b.parts); } catch (e) { warn('auto save', e); }
+      atDone = { steps: a.steps, gain: gain, gnm: gnm, hp: res ? res.peak.hp : 0, nm: res ? res.peak.nm : 0, base: a.base ? a.base.peak.hp : 0, ok: ok, M: M, tn: tn, risk: rk };
       if (a.base) shown['run' + (runs.length ? runs[0].n : 0)] = true;
-      AT = null; bAuto.textContent = 'Auto tune'; bAuto.classList.remove('go'); bSafe.disabled = false; cmpCache = null;
-      if (gain >= 1) tline('autoEnd', { d: gain }, 'good', 12000); else tline('autoNone', null, '', 9000);
-      S.toast('Auto tune saved: ' + atDone.hp + ' hp (' + (gain >= 0 ? '+' : '') + gain + ' hp)');
+      AT = null; bAuto.textContent = 'Auto tune'; bAuto.classList.remove('go'); bSafe.disabled = false; cmpCache = null; paintMode();
+      if (gain >= 1) tline(M.end, { d: gain }, M.raw ? 'bad' : 'good', 12000); else tline('autoNone', null, '', 9000);
+      S.toast(tn + ' saved: ' + atDone.hp + ' hp (' + (gain >= 0 ? '+' : '') + gain + ' hp)');
       renderPane();
     }
     function autoStop(silent) {
-      if (!AT) return; var a = AT; AT = null; bAuto.textContent = 'Auto tune'; bAuto.classList.remove('go'); bSafe.disabled = false;
+      if (!AT) return; var a = AT; AT = null; bAuto.textContent = 'Auto tune'; bAuto.classList.remove('go'); bSafe.disabled = false; paintMode();
       stopRun(true); try { save(); } catch (e) {}
       atDone = { steps: a.steps, stopped: true, gain: 0, hp: lastRes ? lastRes.peak.hp : 0, base: a.base ? a.base.peak.hp : 0 };
       if (!silent) { tline('autoStop'); renderPane(); }
     }
     function renderAuto() {
       var a = AT || atDone, box = el('div', 'at'); if (!a) return;
-      box.appendChild(el('p', 'hint', AT ? 'Auto tune is running. Each step ends with a pull, so you can see and hear what it did. Press Stop to keep the best safe map so far.' : 'Auto tune ' + (a.stopped ? 'stopped' : 'finished') + '.'));
+      box.appendChild(el('p', 'hint', AT ? 'Auto tune (' + AT.M.n + ') is running. Each step ends with a pull, so you can see and hear what it did. Press Stop to keep the best map so far.' : 'Auto tune ' + (a.stopped ? 'stopped' : 'finished') + '.'));
       a.steps.forEach(function (st, i) {
         var r = el('div', 'stp' + (st.now ? ' now' : '') + (st.done ? ' done' : ''), '<i>' + (st.done ? '\u2713' : (i + 1)) + '</i><span></span><em></em><small></small>');
         r.querySelector('span').textContent = st.t; r.querySelector('em').textContent = st.done && st.hp ? st.hp + ' hp' : st.now ? 'pulling' : ''; r.querySelector('small').textContent = st.note || '';
@@ -10084,13 +10118,25 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       });
       if (!AT && atDone && !atDone.stopped) {
         var sm = el('div', 'sum', '<b></b><span></span>'); sm.querySelector('b').textContent = atDone.hp + ' hp \u00b7 ' + atDone.nm + ' Nm';
-        sm.querySelector('span').textContent = (atDone.gain >= 1 ? '+' + atDone.gain + ' hp and ' + (atDone.gnm >= 0 ? '+' : '') + atDone.gnm + ' Nm over the map you started with (' + atDone.base + ' hp). ' : 'The map you had was already at the safe best for these parts. ') + (atDone.ok ? 'No knock, mixture and temperatures in the safe window. ' : '') + 'Saved with the car and as the tune "Auto tune".';
+        sm.querySelector('span').textContent = (atDone.gain >= 1 ? '+' + atDone.gain + ' hp and ' + (atDone.gnm >= 0 ? '+' : '') + atDone.gnm + ' Nm over the map you started with (' + atDone.base + ' hp). ' : 'The map you had was already at the safe best for these parts. ') + (atDone.M && atDone.M.raw ? 'NOT safe: engine protection is off. Short bursts only, or it will knock itself to pieces. ' : atDone.M && atDone.M.k === 'race' ? 'No knock on the dyno, but no margin either: long flat-out runs wear the engine. ' : atDone.ok ? 'No knock, mixture and temperatures in the safe window. ' : '') + 'Saved with the car and as the tune "' + (atDone.tn || 'Auto tune') + '".';
         box.appendChild(sm);
       }
       if (!AT) { var bk = el('button', '', 'Tune by hand'); bk.type = 'button'; bk.style.marginTop = '10px'; bk.addEventListener('click', function () { atShow = false; renderPane(); }); box.appendChild(bk); }
       pane.appendChild(box);
     }
+    /* dry run for tests and comparisons: what Auto tune would reach in a mode from the factory map, no pulls, nothing saved */
+    function autoCalc(md, id, build) {
+      var kE = ecu ? JSON.stringify(ecu) : null, kAT = AT, kc = cur, ka = adv;
+      try {
+        cur = id || cur; var d = U.derive(cur, build || {}); ecu = E.defaults(); ecu.adv = 0;
+        AT = { d: d, L: E.limits(cur, d.parts), hot: hotLimit(d), mode: md, M: MODES[md], e0: E.defaults(), dry: true };
+        var base = modelOf(d, ecu), ks = ['fuel', 'tim', AT.L.turbo ? 'boost' : 'cam', 'fine', 'tab'], i; for (i = 0; i < ks.length; i++) autoWork(ks[i]);
+        var res = modelOf(d, ecu);
+        return { mode: MODES[md].n, base: base.peak.hp, hp: res.peak.hp, nm: res.peak.nm, nm0: base.peak.nm, risk: +E.risk(res).toFixed(2), warn: Object.keys(res.warn).join(), fuel: ecu.fuel, timing: ecu.timing, boost: ecu.boost, rev: ecu.rev, raw: ecu.raw, pb: res.peakBoost ? +res.peakBoost.toFixed(2) : 0 };
+      } finally { AT = kAT; cur = kc; if (kE) ecu = JSON.parse(kE); if (adv !== ka) { adv = ka; ls('jk-dyno-adv', ka ? '1' : '0'); try { paintLv(); } catch (e) {} } }
+    }
     bAuto.addEventListener('click', function () { if (AT) autoStop(false); else autoStart(); });
+    paintMode();
 
     bSafe.addEventListener('click', function () {
       if (AT) return;
@@ -10315,7 +10361,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
     W.addEventListener('resize', function () { if (open) drawAll(0); });
 
     /* ================================================================ keyboard and controller */
-    function focusables() { return Array.prototype.slice.call(root.querySelectorAll('.act button,.tabs button,.lv button,.hd .x,.pane input[type=range],.pane .te .tg,.pane .cl,.pane button')).filter(function (e) { return e.offsetParent !== null; }); }
+    function focusables() { return Array.prototype.slice.call(root.querySelectorAll('.act button,.am button,.tabs button,.lv button,.hd .x,.pane input[type=range],.pane .te .tg,.pane .cl,.pane button')).filter(function (e) { return e.offsetParent !== null; }); }
     var padIdx = -1, pad = { prev: {}, rep: 0, held: false };
     function setFocus(i) { var L = focusables(); if (!L.length) return; i = clamp(i, 0, L.length - 1); padIdx = i; var o = root.querySelector('.foc'); if (o) o.classList.remove('foc'); var e = L[i]; e.classList.add('foc'); try { e.scrollIntoView({ block: 'nearest' }); } catch (x) {} }
     function curEl() { var L = focusables(); return L[padIdx] || null; }
@@ -10412,7 +10458,7 @@ body.gs-idle .gs-ph>button,body.gs-noCar #gs-out{display:none}
       } catch (e) {}
     }, 450);
 
-    W.__dynoCellAPI = { show: show, run: startRun, state: function () { return { open: open, cur: cur, ecu: ecu, runs: runs.length, running: R.on, ph: R.ph, idx: R.idx, tips: tipsL, last: lastRes && lastRes.peak, tab: tab, adv: adv }; },
+    W.__dynoCellAPI = { show: show, run: startRun, autoCalc: autoCalc, autoMode: function (m) { if (m !== undefined && !AT) { atMode = Math.max(0, Math.min(MODES.length - 1, m | 0)); ls('jk-dyno-atmode', String(atMode)); paintMode(); } return atMode; }, auto: function () { if (!AT) autoStart(); return !!AT; }, autoState: function () { return { on: !!AT, done: atDone && { hp: atDone.hp, gain: atDone.gain, risk: atDone.risk, tn: atDone.tn, ok: atDone.ok } }; }, state: function () { return { open: open, cur: cur, ecu: ecu, runs: runs.length, running: R.on, ph: R.ph, idx: R.idx, tips: tipsL, last: lastRes && lastRes.peak, tab: tab, adv: adv }; },
       setEcu: function (o) { for (var k in o) ecu[k] = o[k]; changed(); renderPane(); }, tab: function (t) { tab = t; paintTabs(); renderPane(); }, shown: shown, cmp: function () { cmpCache = null; return cmpList().map(function (c) { return c.key; }); },
       finishNow: function () { if (!R.on) return; R.ph = 'lift'; R.t = 9; R.idx = R.res.rpm.length - 1; stepRun(0.001); }, draw: function () { drawAll(0); }, flash: flash };
   }
