@@ -985,7 +985,7 @@ W.feed = function(text, kind){
 function dmgDir(x, z){
   var a = Math.atan2(x - ME.x, z - ME.z), cy = Math.atan2(CAM.fx, CAM.fz), r = a - cy; while(r > PI) r -= TAU; while(r < -PI) r += TAU;
   var px = 50 - Math.sin(r)*50, py = 50 - Math.cos(r)*50;
-  dmgEl.style.background = 'radial-gradient(ellipse at ' + px.toFixed(0) + '% ' + py.toFixed(0) + '%,rgba(200,20,10,.55),rgba(200,20,10,0) 55%)'; dmgEl.style.opacity = '1';
+  dmgEl.style.background = 'radial-gradient(ellipse at ' + px.toFixed(0) + '% ' + py.toFixed(0) + '%,rgba(190,24,12,.3),rgba(190,24,12,0) 50%)'; dmgEl.style.opacity = '1';
   clearTimeout(dmgDir.t); dmgDir.t = setTimeout(function(){ dmgEl.style.opacity = '0'; }, 260);
 }
 W.warn = function(on, txt){ warnEl.classList.toggle('on', !!on); if(txt && warnEl.textContent !== txt) warnEl.textContent = txt; };
