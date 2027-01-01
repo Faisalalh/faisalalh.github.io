@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<script>/* vr: */try{(function(){var q=location.search;if(window.self===window.top&&/OculusBrowser|Quest/i.test(navigator.userAgent)&&!/[?&](touch|vrfull)\b/.test(q)&&/^https?:$/.test(location.protocol))location.replace(location.pathname+(q?q+"&":"?")+"touch"+location.hash)})()}catch(e){}</script>
 
 <script src="web_net.min.js"></script>
 <title>HELLSAND</title>
@@ -27604,6 +27605,356 @@ look();setInterval(look,500);S.look=look;S.drop=drop;
 
 </script>
 <script>
+/* Drive mod: 12_vr.js */
+/* Drive mod 12_vr (5.4): play in VR on a headset (WebXR immersive-vr, built for the Quest 3 browser).
+   What it does while a session runs, and undoes completely when it ends:
+   - Frame loop: every window.requestAnimationFrame callback of the page is run from the XR session's frame (the page's own
+     frame clock is dead inside an immersive session on a headset). Armed only when a headset is detected; other devices keep
+     the browser's own requestAnimationFrame untouched.
+   - Picture: the effects chain is put away (level 0, direct drawing); the scene is drawn straight into the XR framebuffer in
+     stereo. setRenderTarget(null) means "the XR framebuffer" while presenting; every other draw (off-screen targets, other
+     cameras) is kept mono. Screen-space clouds off, shadows 1024, foveation, lighter traffic.
+   - Camera: a rig rides with the car at the driver's eye (from __drive.cams.driver, every car) or 6 m behind it; the headset
+     pose is applied on top of the rig just before the draw, so it always wins over the game's camera code.
+     Comfort: steady (default) follows position and yaw, a damped and capped share of pitch and roll; locked = horizon always
+     level; full = everything.
+   - Controls: the two Touch controllers are shown to the game as one standard gamepad (merged with a real pad if the browser
+     reports one). getGamepads is wrapped once at load as a pass-through so the other modules' pad filters still see it.
+   - HUD: one canvas panel in the world (speed, gear, rpm, mode, fps, messages, Jeff score), redrawn at most 10 times a second.
+   No sounds. Fail-soft: any error of this file ends the session and restores the flat game.
+   API: window.__vr {supported, on, enter(), exit(), recenter(), view(), set(k,v), cfg, stat, err}. ES5, no libs. */
+(function(){
+'use strict';
+var W = window, doc = document, nav = navigator;
+if(W.__vr) return;
+var VR = W.__vr = { ok: false, err: null, on: false, busy: false, supported: false, armed: false, view: 'seat', mode: 'car',
+  stat: { frames: 0, calls: 0, tris: 0, skipped: 0, mono: 0, fps: 0, flush: 0, enters: 0, exits: 0 }, log: [] };
+var CFG = VR.cfg = { comfort: 'steady', scale: .9, fov: 1, shadows: 1, traffic: 1, hud: 1 };
+function lsGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
+function lsSet(k, v){ try { if(v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch(e){} }
+(function(){ try { var o = JSON.parse(lsGet('jk-vr') || 'null'); if(o) for(var k in CFG) if(typeof o[k] === typeof CFG[k]) CFG[k] = o[k]; } catch(e){}
+  CFG.scale = Math.max(.5, Math.min(1.2, +CFG.scale || .9)); if(['steady', 'locked', 'full'].indexOf(CFG.comfort) < 0) CFG.comfort = 'steady'; })();
+function saveCfg(){ lsSet('jk-vr', JSON.stringify(CFG)); }
+function note(s){ VR.log.push(s); if(VR.log.length > 40) VR.log.shift(); }
+
+/* the page was closed while in VR: give the saved settings of other modules back before they read them */
+(function(){ try { var r = JSON.parse(lsGet('jk-vr-rest') || 'null'); if(r){ if(r.dens) lsSet('jk-hwy-dens', r.dens); if(r.cl) lsSet('jk-gfx-clouds', '1'); lsSet('jk-vr-rest', null); } } catch(e){} })();
+
+/* ---------------------------------------------------------------- controllers as one standard gamepad */
+var gpPrev = null, TS = { on: false, L: null, R: null, t: 0 }, VL = [null, null, null, null], VP = null, PADF = -1, HAP = null;
+var PB = { tri: false, triT: 0, triDone: false, r3: false, rsx: 0, rsy: 0, rsT: 0, rsDone: false };
+function mkPad(){ var b = [], i; for(i = 0; i < 18; i++) b.push({ pressed: false, touched: false, value: 0 });
+  HAP = { type: 'dual-rumble', playEffect: function(t, o){ try { var m = Math.max(o && o.strongMagnitude || 0, o && o.weakMagnitude || 0), ms = o && o.duration || 80, k, g, h;
+      for(k = 0; k < 2; k++){ g = k ? TS.R : TS.L; h = g && g.hapticActuators && g.hapticActuators[0]; if(h && h.pulse) h.pulse(Math.min(1, m), ms); } } catch(e){} return Promise.resolve('complete'); },
+    reset: function(){ return Promise.resolve('complete'); } };
+  return { id: 'HELLSAND VR hand controllers', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: b, vibrationActuator: HAP, hapticActuators: [] }; }
+function bv(g, i){ var b = g && g.buttons && g.buttons[i]; return b ? (typeof b.value === 'number' ? b.value : (b.pressed ? 1 : 0)) : 0; }
+function bp(g, i){ var b = g && g.buttons && g.buttons[i]; return !!(b && (b.pressed || b.value > .5)); }
+function ax(g, i){ var v = g && g.axes ? g.axes[i] : 0; return typeof v === 'number' && isFinite(v) ? v : 0; }
+function setB(i, v, p){ var o = VP.buttons[i]; v = v > 1 ? 1 : v; o.value = v; o.pressed = p || v > .5; o.touched = o.pressed || v > 0; }
+function merged(L){
+  var t = performance.now(), i, rp = null;
+  if(!VP) VP = mkPad();
+  for(i = 0; i < L.length; i++) if(L[i] && L[i].connected && L[i].buttons){ rp = L[i]; break; }
+  if(VR.stat.flush !== PADF){ PADF = VR.stat.flush;
+    var l = TS.L, r = TS.R, n = rp ? Math.min(18, rp.buttons.length) : 0;
+    for(i = 0; i < 18; i++) setB(i, i < n ? bv(rp, i) : 0, i < n ? bp(rp, i) : false);
+    var B = VP.buttons, mx = function(k, v, p){ if(v > B[k].value || p) setB(k, Math.max(v, B[k].value), p || B[k].pressed); };
+    mx(7, bv(r, 0), bp(r, 0)); mx(6, bv(l, 0), bp(l, 0));                 /* triggers: throttle, brake */
+    mx(5, bv(r, 1), bp(r, 1)); mx(4, bv(l, 1), bp(l, 1));                 /* grips: R1, L1 */
+    mx(0, bv(r, 4), bp(r, 4)); mx(1, bv(r, 5), bp(r, 5));                 /* A, B: cross, circle */
+    mx(2, bv(l, 4), bp(l, 4)); mx(3, bv(l, 5), bp(l, 5));                 /* X, Y: square, triangle */
+    mx(10, bv(l, 3), bp(l, 3)); mx(11, bv(r, 3), bp(r, 3));               /* stick clicks: L3, R3 */
+    var a = VP.axes, c1 = function(v){ return v < -1 ? -1 : v > 1 ? 1 : v; };
+    a[0] = c1(ax(rp, 0) + ax(l, 2)); a[1] = c1(ax(rp, 1) + ax(l, 3));
+    var rx = c1(ax(rp, 2) + ax(r, 2)), ry = c1(ax(rp, 3) + ax(r, 3)); a[2] = 0; a[3] = 0;   /* the head is the look: the game's look offsets stay where they were */
+    try { padLogic(t, rx, ry); } catch(e){}
+    setB(3, 0, false);                                                    /* triangle belongs to VR (view / leave): the game never sees it */
+    VP.index = rp ? rp.index : 0; VP.timestamp = t; VP.vibrationActuator = rp && rp.vibrationActuator ? rp.vibrationActuator : HAP;
+  }
+  for(i = 0; i < VL.length; i++) VL[i] = null;
+  VL[VP.index < 4 ? VP.index : 0] = VP; return VL;
+}
+function padLogic(t, rx, ry){
+  var tri = VP.buttons[3].pressed;
+  if(tri && !PB.tri){ PB.triT = t; PB.triDone = false; }
+  if(tri && !PB.triDone && t - PB.triT > 1200){ PB.triDone = true; setTimeout(function(){ VR.exit('held button'); }, 0); }
+  if(!tri && PB.tri && !PB.triDone) setTimeout(function(){ try { VR.setView(VR.view === 'seat' ? 'rear' : 'seat'); } catch(e){} }, 0);
+  PB.tri = tri;
+  var r3 = VP.buttons[11].pressed; if(r3 && !PB.r3) RIG.recenter = true; PB.r3 = r3;
+  var sx = rx > .7 ? 1 : rx < -.7 ? -1 : 0, sy = ry > .8 ? 1 : ry < -.8 ? -1 : 0;
+  if(sx !== PB.rsx){ if(sx) RIG.snap -= sx * Math.PI / 6; PB.rsx = sx; }   /* flick left / right: turn the view 30 degrees */
+  if(sy !== PB.rsy){ PB.rsy = sy; PB.rsT = t; PB.rsDone = false; }
+  if(sy && !PB.rsDone && t - PB.rsT > 600){ PB.rsDone = true;
+    if(sy < 0) setTimeout(function(){ try { var b = doc.getElementById('b-jeff'); if(b) b.click(); } catch(e){} }, 0);      /* hold up: Jeff mode */
+    else setTimeout(function(){ var o = ['steady', 'locked', 'full']; VR.set('comfort', o[(o.indexOf(CFG.comfort) + 1) % 3]); msg('Comfort: ' + CFG.comfort); }, 0); }   /* hold down: comfort */
+}
+function getPadsVR(){ var L; try { L = gpPrev ? gpPrev() : []; } catch(e){ L = []; } if(!VR.on || !TS.on) return L; try { return merged(L || []); } catch(e){ return L; } }
+try { if(nav.getGamepads){ gpPrev = nav.getGamepads.bind(nav); try { nav.getGamepads = getPadsVR; } catch(e){}
+    if(nav.getGamepads !== getPadsVR) Object.defineProperty(nav, 'getGamepads', { value: getPadsVR, configurable: true, writable: true }); }
+  else gpPrev = function(){ return []; }; } catch(e){ gpPrev = null; }
+
+/* ---------------------------------------------------------------- one queue for every requestAnimationFrame of the page */
+var RQ = { on: false, prev: null, prevC: null, a: [], ia: [], b: [], ib: [], seq: 2e9, wait: false, mine: null, mineC: null, ts: -1, last: 0 };
+function rqPump(ts){ if(VR.on){ RQ.wait = false; return; } if(ts === RQ.ts) return; RQ.ts = ts; RQ.wait = false; rqFlush(ts); }   /* never two rounds in one screen frame */
+function rqFlush(ts){ var q = RQ.a, id = RQ.ia, i, f; RQ.a = RQ.b; RQ.ia = RQ.ib; RQ.b = q; RQ.ib = id;
+  for(i = 0; i < q.length; i++){ f = q[i]; if(f) try { f(ts); } catch(e){ setTimeout(function(x){ throw x; }, 0, e); } }
+  q.length = 0; id.length = 0; VR.stat.flush++; RQ.last = performance.now(); }
+function rqKick(){ if(!RQ.wait && !VR.on && RQ.a.length){ RQ.wait = true; RQ.prev.call(W, rqPump); } }
+function arm(){
+  if(RQ.on) return; RQ.prev = W.requestAnimationFrame; RQ.prevC = W.cancelAnimationFrame;
+  RQ.mine = function(f){ RQ.a.push(f); RQ.ia.push(++RQ.seq); if(!VR.on && !RQ.wait){ RQ.wait = true; RQ.prev.call(W, rqPump); } return RQ.seq; };
+  RQ.mineC = function(k){ if(!(k > 2e9)) return RQ.prevC.call(W, k); var i = RQ.ia.indexOf(k); if(i >= 0) RQ.a[i] = null; i = RQ.ib.indexOf(k); if(i >= 0) RQ.b[i] = null; };
+  W.requestAnimationFrame = RQ.mine; W.cancelAnimationFrame = RQ.mineC; RQ.on = true; VR.armed = true;
+  /* safety net: if the browser dropped our frame request around a session change, ask again (one round a frame at most, see rqPump) */
+  setInterval(function(){ if(!VR.on && !doc.hidden && RQ.a.length && performance.now() - RQ.last > 1500){ RQ.wait = true; try { RQ.prev.call(W, rqPump); } catch(e){} } }, 1000);
+}
+
+/* ---------------------------------------------------------------- wait for the game */
+var A, d, R, T3, P, Q4, O3, TX;
+(function wait(n){ A = W.__driveAddon; d = W.__drive;
+  if(!A || !A.ready || !d || !d.gfx || !d.gfx.T3 || !d.renderer || !d.camera){ if((n | 0) < 900) setTimeout(function(){ wait((n | 0) + 1); }, 300); return; }
+  try { init(); VR.ok = true; } catch(e){ VR.err = String(e && e.stack || e); } })(0);
+
+var RIG = { recenter: true, snap: 0, yaw: 0, yawS: 0, has: false, t: 0 }, XRT = null, msgT = 0, msgS = '';
+function msg(s){ msgS = String(s || ''); msgT = performance.now() + 3200; HUD.dirty = true; }
+var HUD = { dirty: true, t: 0, mesh: null, cv: null, cx: null, tex: null, fpsN: 0, fpsT: 0 };
+
+function init(){
+  R = d.renderer; T3 = d.gfx.T3; P = d.gfx.P; Q4 = d.camera.quaternion.constructor;
+  O3 = Object.getPrototypeOf(T3.Scene.prototype).constructor; TX = Object.getPrototypeOf(T3.DataTexture.prototype).constructor;
+  var V3 = T3.V3, M4 = T3.M4, cam = d.camera, xr = R.xr;
+  var rig = new O3(), proxy = new T3.Persp(70, 1, .05, 6000); rig.matrixAutoUpdate = false; rig.add(proxy); rig.name = 'vr_rig';
+  var v1 = new V3(), v2 = new V3(), v3 = new V3(), q1 = new Q4(), q2 = new Q4(), qy = new Q4(), qr = new Q4(), qI = new Q4(), qf = new Q4(), m1 = new M4(), m2 = new M4(), UP = new V3(0, 1, 0), ONE = new V3(1, 1, 1);
+  var saved = null, session = null, oRender = null, oSetRT = null, myRender = null, mySetRT = null, lastT = 0, eye = new V3(), rigQ = new Q4(), ref = new M4(), inDraw = false, camP = new V3(), camQ = new Q4();
+
+  /* ---------- the button ---------- */
+  var css = doc.createElement('style');
+  css.textContent = '#vr-b{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 58px);transform:translateX(-50%);z-index:60;display:none;align-items:center;gap:8px;padding:10px 18px;border-radius:999px;border:1px solid rgba(255,255,255,.28);background:rgba(12,14,18,.86);color:#fff;font:700 14px/1 var(--font-d,system-ui,sans-serif);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}' +
+    '#vr-b svg{width:22px;height:14px}#vr-b:hover{background:#ffb400;color:#111;border-color:#ffb400}body.vr-ok #vr-b{display:inline-flex}body.clean #vr-b,body.vr-on #vr-b,body.ph-open #vr-b{display:none}#b-vr[disabled]{opacity:.5}';
+  doc.head.appendChild(css);
+  var hb = doc.createElement('button'); hb.type = 'button'; hb.id = 'vr-b'; hb.setAttribute('aria-label', 'Play in VR');
+  hb.innerHTML = '<svg viewBox="0 0 22 14" aria-hidden="true"><path d="M3 1h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4.200a2 2 0 0 1-1.700-1l-.800-1.400a1.500 1.500 0 0 0-2.600 0L8.900 12a2 2 0 0 1-1.700 1H3a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6.500" cy="6.500" r="2" fill="currentColor"/><circle cx="15.500" cy="6.500" r="2" fill="currentColor"/></svg><span>Play in VR</span>';
+  hb.addEventListener('click', function(){ VR.enter(); }); doc.body.appendChild(hb);
+  var mb = doc.createElement('button'); mb.type = 'button'; mb.className = 'btn'; mb.id = 'b-vr'; mb._gmKeep = true;
+  function paint(){ mb.textContent = VR.on ? 'Leave VR' : VR.supported ? 'Play in VR' : 'VR: no headset found'; mb.disabled = !VR.supported && !VR.on; mb.setAttribute('data-hint', VR.supported ? 'Quest and other headsets. Sit down, the view starts at the driver\u2019s eyes' : 'Open this page in the headset\u2019s own browser'); }
+  mb.addEventListener('click', function(){ if(VR.on) VR.exit('menu'); else VR.enter(); });
+  (function put(n){ try { var M = W.__jkMenu, g = M && M.sections && M.sections.view && M.sections.view.groups && M.sections.view.groups.Display;
+      if(g){ mb._gmr = 5; g.insertBefore(mb, g.firstChild); return; } } catch(e){}
+    if(n < 40) setTimeout(function(){ put(n + 1); }, 500); else { mb._gmKeep = false; try { A.menuGrid.appendChild(mb); } catch(e){} } })(0);
+  paint();
+
+  /* ---------- is there a headset? (never throws; the artifact frame refuses WebXR and simply gets no button) ---------- */
+  function detect(){ try { /* headsets only: a phone's browser also answers yes (cardboard), and the computer tier is not ready */ if(!(/OculusBrowser|Quest|Pico|Wolvic/i.test(nav.userAgent||'') || W.IWER || /[?&]vr\b/.test(location.search))){ paint(); return; }
+      if(!nav.xr || !nav.xr.isSessionSupported || !W.isSecureContext){ paint(); return; }
+      nav.xr.isSessionSupported('immersive-vr').then(function(ok){ VR.supported = !!ok; doc.body.classList.toggle('vr-ok', !!ok); if(ok) arm(); paint(); }, function(){ VR.supported = false; paint(); }); } catch(e){ VR.supported = false; } }
+  detect(); try { if(nav.xr && nav.xr.addEventListener) nav.xr.addEventListener('devicechange', detect); } catch(e){}
+
+  /* ---------- what cannot be played in VR yet ---------- */
+  function blocked(){ try { if(d.photo && (d.photo.open || d.photo.busy)) return 'Close photo mode first';
+      if(doc.body.classList.contains('fly') || (W.__planes && W.__planes.cur && W.__planes.cur())) return 'Land and get back in the car for VR';
+      if(d.foot && d.foot.active) return 'Get back in the car for VR';
+      if(W.__bikes && W.__bikes.cur && W.__bikes.cur()) return 'VR is for the cars: switch to a car';
+      if(W.__hsMode && W.__hsMode.get && W.__hsMode.get() === 'battle') return 'VR is not ready for battle mode'; } catch(e){} return ''; }
+  function carMode(){ try { if(doc.body.classList.contains('fly') || (W.__planes && W.__planes.cur && W.__planes.cur())) return 'plane'; if(d.foot && d.foot.active) return 'foot'; if(W.__bikes && W.__bikes.cur && W.__bikes.cur()) return 'bike'; } catch(e){} return 'car'; }
+
+  /* ---------- HUD panel: one canvas, one draw call ---------- */
+  function hudMake(){
+    var cv = doc.createElement('canvas'); cv.width = 512; cv.height = 192; var tex = new TX(cv); tex.colorSpace = 'srgb'; tex.generateMipmaps = false; tex.minFilter = 1006; tex.magFilter = 1006; tex.needsUpdate = true;
+    var g = new T3.Geo(); g.setAttribute('position', new T3.Attr(new Float32Array([-.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, -.5, 0, .5, .5, 0, -.5, .5, 0]), 3)); g.setAttribute('uv', new T3.Attr(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), 2));
+    var mat = new T3.ShaderMaterial({ uniforms: { map: { value: tex } }, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D map; varying vec2 vUv; void main(){ vec4 c = texture2D(map, vUv); gl_FragColor = vec4(c.rgb, c.a * .96);\n#include <colorspace_fragment>\n}' });
+    var m = new T3.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 9990; m.matrixAutoUpdate = false; m.name = 'vr_hud'; m.userData.noPhoto = true; m.castShadow = false;
+    HUD.mesh = m; HUD.cv = cv; HUD.cx = cv.getContext('2d'); HUD.tex = tex;
+  }
+  function rr(x, a, b, w, h, r){ x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+  function hudDraw(now){
+    var x = HUD.cx, car = d.car, w = 512, h = 192, kmh = Math.abs(car.speed || 0) * 3.6, rpm = car.rpm || 0, red = (car.P && car.P.redline) || 6500, gear = '', mode = '', i;
+    try { gear = car.gearLabel ? car.gearLabel() : ((car.dir || 1) < 0 ? 'R' : 'D' + (car.gear || 1)); } catch(e){}
+    try { var m = A.mode && A.mode(); mode = m ? String(m[0] || '') : ''; } catch(e){}
+    x.clearRect(0, 0, w, h); rr(x, 2, 2, w - 4, h - 4, 22); x.fillStyle = 'rgba(8,10,14,.82)'; x.fill(); x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.16)'; x.stroke();
+    x.textBaseline = 'alphabetic'; x.textAlign = 'right'; x.fillStyle = '#fff'; x.font = '700 92px system-ui,sans-serif'; x.fillText(String(Math.round(kmh)), 214, 104);
+    x.textAlign = 'left'; x.font = '600 22px system-ui,sans-serif'; x.fillStyle = 'rgba(255,255,255,.6)'; x.fillText('km/h', 224, 104);
+    x.font = '700 60px system-ui,sans-serif'; x.fillStyle = '#ffb400'; x.textAlign = 'center'; x.fillText(String(gear).slice(0, 3), 352, 98);
+    x.font = '600 20px system-ui,sans-serif'; x.textAlign = 'right'; x.fillStyle = 'rgba(255,255,255,.75)'; x.fillText(mode.slice(0, 12).toUpperCase(), 494, 52);
+    x.fillStyle = 'rgba(255,255,255,.5)'; x.fillText(VR.stat.fps + ' fps', 494, 98);
+    var n = 24, k = Math.max(0, Math.min(1, rpm / (red * 1.08))), bw = (w - 36 - (n - 1) * 4) / n;
+    for(i = 0; i < n; i++){ var f = (i + .5) / n; x.fillStyle = f <= k ? (f > .88 ? '#ff3b30' : f > .72 ? '#ffb400' : '#e9edf2') : 'rgba(255,255,255,.13)'; x.fillRect(18 + i * (bw + 4), 118, bw, 16); }
+    var line = '', col = 'rgba(255,255,255,.86)';
+    if(now < msgT) line = msgS;
+    else { try { var F = W.__jeffFun, J = W.__jeff; if(F && F.ok && d.gfx.jeff && d.gfx.jeff()){ var lg = F.log && F.log.length ? String(F.log[F.log.length - 1]).split(':')[0] : '';
+          line = (F.pot > 0 ? lg + '  ' + Math.round(F.pot) + ' x' + (F.mult || 1) : 'Jeff mode') + '   score ' + Math.round(F.score || 0); col = '#7ee0ff'; } } catch(e){} }
+    if(!line && VR.mode !== 'car') line = VR.mode === 'plane' ? 'Planes are not in VR yet' : VR.mode === 'foot' ? 'On foot is not in VR yet' : 'Bikes are not in VR yet';
+    if(line){ x.font = '600 24px system-ui,sans-serif'; x.textAlign = 'center'; x.fillStyle = col; x.fillText(line.slice(0, 40), w / 2, 170); }
+    HUD.tex.needsUpdate = true;
+  }
+  var lastNote = '', lastToast = '';
+  function hudStep(now){
+    if(!CFG.hud){ HUD.mesh.visible = false; return; } HUD.mesh.visible = true;
+    if(now - HUD.t < 100) return; HUD.t = now;
+    try { var n = doc.getElementById('note'), t = n ? n.textContent : ''; if(t !== lastNote){ lastNote = t; if(t && n.style.opacity === '1') msg(t); }
+      var q = doc.getElementById('dmg-toast'), t2 = q ? q.textContent : ''; if(t2 !== lastToast){ lastToast = t2; if(t2) msg(t2); } } catch(e){}
+    hudDraw(now);
+  }
+  function hudPlace(){                                   /* after the rig is placed */
+    var m = HUD.mesh, cg = A.carGroup;
+    if(VR.view === 'seat' && VR.mode === 'car'){ var c = d.cams.driver, og = A.onGrp.position;
+      v1.set(c[0] - .15, c[1] - .225, c[2] + .78).add(og); q1.setFromAxisAngle(UP, Math.PI - .16); q2.setFromAxisAngle(v2.set(1, 0, 0), -.28); q1.multiply(q2);
+      m1.compose(v1, q1, v2.set(.3, .1125, 1)); m2.compose(cg.position, cg.quaternion, ONE); m.matrixWorld.multiplyMatrices(m2, m1); }
+    else { v1.set(0, -.5, 1.5); q1.setFromAxisAngle(UP, Math.PI); q2.setFromAxisAngle(v2.set(1, 0, 0), -.3); q1.multiply(q2); m1.compose(v1, q1, v2.set(.62, .2325, 1)); m2.compose(eye, rigQ, ONE); m.matrixWorld.multiplyMatrices(m2, m1); }
+    m.matrix.copy(m.matrixWorld);
+  }
+
+  /* ---------- the rig: where the player's head origin sits in the world ---------- */
+  function yawOf(q){ v1.set(0, 0, 1).applyQuaternion(q); return Math.atan2(v1.x, v1.z); }
+  function rigStep(dt){
+    var cg = A.carGroup, c = d.cams.driver, og = A.onGrp.position, mode = VR.mode;
+    if(mode !== 'car'){                                   /* planes, on foot, bikes: ride the game's own camera, level */
+      eye.copy(camP); RIG.yaw = yawOf(camQ) + Math.PI; qy.setFromAxisAngle(UP, RIG.yaw + RIG.snap); rigQ.copy(qy); return; }
+    var q = cg.quaternion; v2.set(0, 1, 0).applyQuaternion(q); v3.set(0, 0, 1).applyQuaternion(q);
+    if(v2.y > .35 && Math.abs(v3.y) < .8) RIG.yaw = Math.atan2(v3.x, v3.z);          /* tumbling: keep the last heading, never snap round */
+    if(VR.view === 'seat'){
+      v1.set(c[0], c[1], c[2]).add(og).applyQuaternion(q).add(cg.position); eye.copy(v1);
+      qy.setFromAxisAngle(UP, RIG.yaw);
+      if(CFG.comfort === 'full') qr.copy(qy).invert().multiply(q);
+      else if(CFG.comfort === 'locked') qr.set(0, 0, 0, 1);
+      else { q1.copy(qy).invert().multiply(q); if(q1.w < 0) q1.set(-q1.x, -q1.y, -q1.z, -q1.w);
+        var ang = 2 * Math.acos(Math.min(1, q1.w)), out = Math.min(ang * .3, .12), k = ang > 1e-4 ? out / ang : 0; q2.set(0, 0, 0, 1).slerp(q1, k); qr.copy(q2); }
+      qf.slerp(qr, RIG.has ? 1 - Math.exp(-dt * (CFG.comfort === 'full' ? 18 : 5)) : 1);
+      rigQ.copy(qy).multiply(qf); if(RIG.snap){ q1.setFromAxisAngle(UP, RIG.snap); rigQ.multiply(q1); }
+    } else {
+      var dy = RIG.yaw - RIG.yawS; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); RIG.yawS = RIG.has ? RIG.yawS + dy * (1 - Math.exp(-dt * 3)) : RIG.yaw;
+      var px = cg.position.x - Math.sin(RIG.yawS) * 6, pz = cg.position.z - Math.cos(RIG.yawS) * 6, py = cg.position.y + 2.2, gy = 0;
+      try { gy = d.visH(px, pz) + 1; } catch(e){ gy = py; } if(isFinite(gy) && py < gy) py = gy;
+      if(RIG.has){ var kk = 1 - Math.exp(-dt * 6); eye.x += (px - eye.x) * kk; eye.z += (pz - eye.z) * kk; eye.y += (py - eye.y) * (1 - Math.exp(-dt * 3)); } else eye.set(px, py, pz);
+      rigQ.setFromAxisAngle(UP, RIG.yawS + RIG.snap);
+    }
+    RIG.has = true;
+  }
+  function rigApply(){
+    /* head pose in the reference space (set by three this XR frame on its own cameras) */
+    var xc = xr.getCamera();
+    if(RIG.recenter && xc.cameras.length){ v1.setFromMatrixPosition(xc.cameras[0].matrix); if(xc.cameras[1]) v1.add(v2.setFromMatrixPosition(xc.cameras[1].matrix)).multiplyScalar(.5);
+      v2.set(0, 0, -1).transformDirection(xc.cameras[0].matrix); var hy = Math.atan2(-v2.x, -v2.z);
+      { q1.setFromAxisAngle(UP, hy); ref.compose(v1, q1, ONE).invert(); RIG.recenter = false; RIG.snap = 0; } }
+    /* three looks down -z, the car drives along +z: turn the rig half a turn */
+    q1.setFromAxisAngle(UP, Math.PI); q2.copy(rigQ).multiply(q1); m1.compose(eye, q2, ONE); rig.matrix.multiplyMatrices(m1, ref); rig.matrixWorld.copy(rig.matrix);
+    proxy.near = .05; proxy.far = cam.far; xr.updateCamera(proxy);
+    cam.matrixWorld.copy(proxy.matrixWorld); cam.matrixWorld.decompose(cam.position, cam.quaternion, v1); cam.matrixWorldInverse.copy(proxy.matrixWorldInverse);
+    cam.projectionMatrix.copy(proxy.projectionMatrix); cam.projectionMatrixInverse.copy(proxy.projectionMatrixInverse);
+  }
+
+  /* ---------- the draw: called by the game exactly as before ---------- */
+  function vrRender(scene, camera){
+    if(!VR.on || !session) return oRender.call(R, scene, camera);
+    var rt = R.getRenderTarget();
+    if(inDraw || rt !== XRT || camera !== cam || !XRT){
+      if(rt === XRT && XRT && !inDraw){ VR.stat.skipped++; return; }      /* a mono overlay over both eyes is never right */
+      var xe = xr.enabled; xr.enabled = false; VR.stat.mono++;
+      try { return oRender.call(R, scene, camera); } finally { xr.enabled = xe; }
+    }
+    var now = performance.now(), dt = Math.min(.1, Math.max(.001, (now - lastT) / 1000)); lastT = now;
+    try {
+      VR.mode = carMode(); camP.copy(cam.position); camQ.copy(cam.quaternion);
+      rigStep(dt); rigApply(); hudStep(now); hudPlace();
+    } catch(e){ fail(e); return oRender.call(R, scene, camera); }
+    inDraw = true; xr.enabled = true;
+    try { oRender.call(R, scene, camera); } finally { inDraw = false; xr.enabled = false; }
+    VR.stat.calls = R.info.render.calls; VR.stat.tris = R.info.render.triangles; VR.stat.frames++;
+    if(VR.mode !== 'car'){ cam.position.copy(camP); cam.quaternion.copy(camQ); }     /* those cameras build on their own last pose */
+    HUD.fpsN++; if(now - HUD.fpsT > 1000){ VR.stat.fps = Math.round(HUD.fpsN * 1000 / (now - HUD.fpsT)); HUD.fpsN = 0; HUD.fpsT = now; }
+  }
+  function vrSetRT(rt, a, b){ if(VR.on && XRT && (rt === null || rt === undefined)) return oSetRT.call(R, XRT, a, b); return oSetRT.call(R, rt, a, b); }
+  function xrLoop(time, frame){
+    if(!VR.on) return;
+    try { XRT = R.getRenderTarget(); readPads(); gameKeep(); } catch(e){ fail(e); return; }
+    rqFlush(time);
+  }
+  function readPads(){ var s = session && session.inputSources, i, l = null, r = null; if(s) for(i = 0; i < s.length; i++){ var g = s[i] && s[i].gamepad; if(!g) continue; if(s[i].handedness === 'left') l = g; else if(s[i].handedness === 'right') r = g; else if(!r) r = g; }
+    TS.L = l; TS.R = r; TS.on = true; }
+  var fovArr = null, fov0 = 0;
+  function gameKeep(){                                    /* things the game may change back while we are presenting */
+    var want = VR.view === 'seat' ? 1 : 0, q = d.qk;
+    if(VR.mode === 'car' && q && q.cam() !== want && !(d.photo && d.photo.open)) q.setCam(want);
+    var F = d.cams && d.cams.driver; if(F && F !== fovArr){ if(fovArr) fovArr[3] = fov0; fovArr = F; fov0 = F[3]; } if(fovArr && fovArr[3] !== 112) fovArr[3] = 112;   /* the game's own culling tests must cover the headset's field of view */
+    if(d.photo && d.photo.open){ try { d.photo.setOpen(false); msg('Photo mode is not in VR'); } catch(e){} }
+    if(xr.enabled) xr.enabled = false;
+  }
+
+  /* ---------- enter ---------- */
+  function start(s){
+    session = s; saved = { cam: d.qk ? d.qk.cam() : 0, auto: P.auto, postSet: d.post.set, shadow: null, dens: null, cl: false, pr: R.getPixelRatio(), rest: {} };
+    VR.on = true; VR.busy = false; VR.view = 'seat'; RIG.recenter = true; RIG.has = false; RIG.snap = 0; qf.set(0, 0, 0, 1); lastT = performance.now(); HUD.fpsT = lastT; HUD.fpsN = 0; TS.on = false; PB.tri = PB.r3 = false;
+    arm();
+    /* picture: direct drawing, no effects chain, nothing that works in screen space */
+    var realSet = d.post.set; d.post.set = function(o){ saved.postWant = o; }; realSet.call(d.post, { post: 0, aa: P.aa });
+    P.auto = 0;
+    try { var sun = d.gfx.sun; if(sun && sun.shadow && R.shadowMap.enabled){ saved.shadow = { x: sun.shadow.mapSize.x, y: sun.shadow.mapSize.y, on: sun.castShadow };
+        if(!CFG.shadows) sun.castShadow = false; else if(sun.shadow.mapSize.x > 1024){ sun.shadow.mapSize.set(1024, 1024); if(sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map = null; } } } } catch(e){}
+    try { var cb = doc.getElementById('g-cl'); if(lsGet('jk-gfx-clouds') === '1' && cb){ cb.click(); saved.cl = true; saved.rest.cl = 1; } } catch(e){}
+    try { var tr = W.__hwy && W.__hwy.traffic; if(CFG.traffic && tr && tr.setDensity){ var cur = lsGet('jk-hwy-dens') || 'normal'; if(cur !== 'light'){ saved.dens = cur; saved.rest.dens = cur; tr.setDensity('light'); } } } catch(e){}
+    lsSet('jk-vr-rest', JSON.stringify(saved.rest));
+    /* renderer: null means the headset, everything else stays mono */
+    oRender = R.render; oSetRT = R.setRenderTarget; myRender = vrRender; mySetRT = vrSetRT; R.render = vrRender; R.setRenderTarget = vrSetRT;
+    xr.cameraAutoUpdate = false; xr.enabled = false; try { xr.setFoveation(CFG.fov); } catch(e){}
+    if(!HUD.mesh) hudMake(); d.scene.add(HUD.mesh); HUD.dirty = true;
+    doc.body.classList.add('vr-on'); paint();
+    try { if(!firstReal()){ var ev = new Event('gamepadconnected'); if(!VP) VP = mkPad(); ev.gamepad = VP; saved.fakePad = true; W.dispatchEvent(ev); } } catch(e){}
+    s.addEventListener('end', onEnd);
+    xr.setAnimationLoop(xrLoop);
+    VR.stat.enters++; msg('Y: view \u00b7 right stick click: recenter \u00b7 hold Y: leave'); note('start');
+    try { A.emit && A.emit('vr', true); } catch(e){}
+  }
+  function firstReal(){ try { var L = gpPrev ? gpPrev() : [], i; for(i = 0; i < L.length; i++) if(L[i] && L[i].connected) return L[i]; } catch(e){} return null; }
+  VR.enter = function(){
+    if(VR.on || VR.busy) return Promise.resolve(false);
+    var why = blocked(); if(why){ try { A.say(why); } catch(e){} return Promise.resolve(false); }
+    if(!nav.xr || !VR.supported){ try { A.say('No VR headset found'); } catch(e){} return Promise.resolve(false); }
+    VR.busy = true; VR.err = null;
+    try { xr.setReferenceSpaceType('local'); xr.setFramebufferScaleFactor(CFG.scale); } catch(e){}
+    var p;
+    try { p = nav.xr.requestSession('immersive-vr', { optionalFeatures: ['layers'] }); } catch(e){ VR.busy = false; VR.err = String(e); return Promise.resolve(false); }
+    return p.then(function(s){ s.addEventListener('end', function(){ XRT = null; }); return xr.setSession(s).then(function(){ start(s); return true; }, function(e){ try { s.end(); } catch(x){} throw e; }); })
+      .then(null, function(e){ VR.busy = false; VR.err = String(e && e.message || e); note('enter failed ' + VR.err); try { A.say('VR did not start'); } catch(x){} if(VR.on) restore(); return false; });
+  };
+
+  /* ---------- leave: put everything back ---------- */
+  function restore(){
+    if(!saved) return; var s = saved; saved = null; VR.on = false; TS.on = false; XRT = null;
+    try { xr.setAnimationLoop(null); } catch(e){}
+    try { xr.enabled = false; xr.cameraAutoUpdate = true; } catch(e){}
+    try { if(R.render === myRender) R.render = oRender; if(R.setRenderTarget === mySetRT) R.setRenderTarget = oSetRT; } catch(e){}
+    try { if(HUD.mesh && HUD.mesh.parent) HUD.mesh.parent.remove(HUD.mesh); } catch(e){}
+    try { if(fovArr){ fovArr[3] = fov0; fovArr = null; } } catch(e){}
+    try { P.auto = s.auto; } catch(e){}
+    try { var sun = d.gfx.sun; if(s.shadow && sun){ sun.castShadow = s.shadow.on; if(sun.shadow.mapSize.x !== s.shadow.x){ sun.shadow.mapSize.set(s.shadow.x, s.shadow.y); if(sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map = null; } } } } catch(e){}
+    try { if(s.cl){ var cb = doc.getElementById('g-cl'); if(cb && lsGet('jk-gfx-clouds') !== '1') cb.click(); } } catch(e){}
+    try { if(s.dens && W.__hwy && W.__hwy.traffic) W.__hwy.traffic.setDensity(s.dens); } catch(e){}
+    lsSet('jk-vr-rest', null);
+    try { d.post.set = s.postSet; d.post.set(P); } catch(e){}
+    try { if(R.getPixelRatio() !== s.pr) R.setPixelRatio(s.pr); d.gfx.resize(); } catch(e){}
+    try { cam.near = .25; cam.far = proxy.far; cam.up.set(0, 1, 0); cam.updateProjectionMatrix(); if(d.qk) d.qk.setCam(s.cam); } catch(e){}
+    try { if(s.fakePad && !firstReal()){ var ev = new Event('gamepaddisconnected'); ev.gamepad = VP; W.dispatchEvent(ev); } } catch(e){}
+    doc.body.classList.remove('vr-on'); paint(); session = null; VR.stat.exits++; note('restored');
+    RQ.wait = false; rqKick();
+    try { A.emit && A.emit('vr', false); } catch(e){}
+  }
+  function onEnd(){ try { restore(); } catch(e){ VR.err = String(e); } }
+  function fail(e){ VR.err = String(e && e.stack || e); note('fail ' + VR.err.slice(0, 160)); try { console.error('vr', e); } catch(x){} VR.exit('error'); }
+  VR.exit = function(why){ note('exit ' + (why || '')); var s = session; if(!s){ if(VR.on) restore(); return Promise.resolve(); }
+    try { return s.end().then(function(){ if(VR.on) restore(); }, function(){ restore(); }); } catch(e){ restore(); return Promise.resolve(); } };
+  VR.recenter = function(){ RIG.recenter = true; };
+  VR.setView = function(v){ if(v !== 'seat' && v !== 'rear') return VR.view; VR.view = v; RIG.has = false; RIG.snap = 0; msg(v === 'seat' ? 'Driver\u2019s seat' : 'Behind the car'); return v; };
+  VR.set = function(k, v){ if(!(k in CFG)) return; CFG[k] = v; if(k === 'scale') CFG.scale = Math.max(.5, Math.min(1.2, +v || .9)); if(k === 'fov' && VR.on) try { xr.setFoveation(+v); } catch(e){} saveCfg(); return CFG[k]; };
+  VR.state = function(){ return { on: VR.on, view: VR.view, mode: VR.mode, eye: [eye.x, eye.y, eye.z], yaw: RIG.yaw, cam: [cam.position.x, cam.position.y, cam.position.z], calls: VR.stat.calls, tris: VR.stat.tris, frames: VR.stat.frames, fps: VR.stat.fps, q: RQ.a.length, armed: RQ.on, composer: !!d.post.composer }; };
+  VR._pads = function(){ return TS; };
+  W.addEventListener('pagehide', function(){ if(VR.on) try { restore(); } catch(e){} });
+}
+})();
+
+</script>
+<script>
 /* Drive mod: 11_realdrive.js */
 /* Drive mod 11_realdrive (5.3): the car is driven the way a person drives a car.
    The tyre, driveline and suspension model (mods/11_dyn.js) is left as it is: work/drive/HISTORY.md shows it has not changed
@@ -35586,6 +35937,14 @@ if(window.__hsMap==='uae')return;      /* real map (mods/98_realmap.js): this de
    date   as shown; leave '' when it is not known
    shots  [file, caption] pairs: real captures only, served next to the page (log_*.webp, made in work/log/out) */
 var LOG = [
+  {v: '5.4', date: '2 Jan 2027', title: 'VR on a Quest headset (first version)', items: [
+    'Open the game in the headset\'s own browser and press Play in VR: you sit in the driver\'s seat and can look around the cabin',
+    'Touch controllers: right trigger is throttle, left trigger is brake, left stick steers, A is the handbrake, X puts the car back on its wheels, B switches day and night',
+    'Y switches between the seat and a view behind the car. Hold Y to leave VR. Click the right stick to recenter; push it left or right to turn your view',
+    'A small panel on the dash shows speed, gear, revs and the frame rate',
+    'Steady horizon is on by default so the car\'s lean does not move your head; hold the right stick down to change it',
+    'Photo mode, planes, walking, bikes and battle are switched off inside VR for now'
+  ], shots: []},
   {v: '5.3', date: '1 Jan 2027', title: 'Haywire Lab, Mansoor, wilder Jeff mode, real steering', items: [
     'Doc Haywire has opened a lab: 34 sci-fi parts made only for the Jeep and 36 for every other car. Reactors, thrusters, glowing wheels, auras and gadgets you can see on the car, from +150 to +2,500 hp each. A full build passes 10,000 hp. Find it in the upgrade shop and under Menu',
     'Doc can build the car for you: Sleeper, Street menace, Drag missile, Dune monster or Full lunatic, with the bill shown. Parts and labour are on the house for now',
